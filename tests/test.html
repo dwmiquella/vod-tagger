@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOD Tagger tests</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #121316; color: #e8e9ec; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 18px; }
+    #summary { margin: 0 0 16px; font-weight: 600; }
+    .pass { color: #4cc38a; }
+    .fail { color: #ef6b6b; }
+    ol { padding-left: 20px; }
+    li { margin: 2px 0; }
+    li pre { margin: 4px 0 8px; padding: 8px; background: #1a1c20; color: #f2b3b3; white-space: pre-wrap; }
+    h2 { margin: 18px 0 4px; font-size: 14px; color: #9a9fab; }
+  </style>
+</head>
+<body>
+  <h1>VOD Tagger tests</h1>
+  <p id="summary">Running…</p>
+  <div id="results"></div>
+
+  <script src="../review-core.js"></script>
+  <script>
+    "use strict";
+
+    /* ---------- A very small test runner ---------- */
+
+    const results = [];
+    let currentGroup = "";
+
+    function group(name) {
+      currentGroup = name;
+    }
+
+    function test(name, fn) {
+      try {
+        fn();
+        results.push({ group: currentGroup, name, passed: true });
+      } catch (error) {
+        results.push({ group: currentGroup, name, passed: false, message: error.message });
+      }
+    }
+
+    function assertEqual(actual, expected, label = "") {
+      const a = JSON.stringify(actual);
+      const e = JSON.stringify(expected);
+      if (a !== e) {
+        throw new Error(`${label ? label + ": " : ""}expected ${e}\n  but got ${a}`);
+      }
+    }
+
+    function assert(condition, message) {
+      if (!condition) {
+        throw new Error(message || "assertion failed");
+      }
+    }
+
+    // Build a tag with fixed values so results are predictable.
+    function makeTag(timestamp, overrides = {}) {
+      return {
+        id: `id-${timestamp}`,
+        timestamp,
+        category: "Other",
+        evaluation: "Neutral",
+        note: "",
+        createdAt: "2026-12-14T18:30:00.000Z",
+        ...overrides,
+      };
+    }
+
+    const C = VodCore;
+
+    /* ---------- formatTime ---------- */
+
+    group("formatTime");
+    const formatCases = [
+      [0, "00:00"], [5, "00:05"], [59.9, "00:59"], [60, "01:00"], [75.4, "01:15"],
+      [3599, "59:59"], [3600, "1:00:00"], [3661, "1:01:01"], [36000, "10:00:00"],
+    ];
+    for (const [input, expected] of formatCases) {
+      test(`${input} -> ${expected}`, () => assertEqual(C.formatTime(input), expected));
+    }
+    test("invalid input shows 00:00", () => {
+      assertEqual(C.formatTime(-3), "00:00");
+      assertEqual(C.formatTime(NaN), "00:00");
+      assertEqual(C.formatTime(Infinity), "00:00");
+    });
+
+    /* ---------- Tag creation and sorting ---------- */
+
+    group("createTag and sortTags");
+    test("keeps the exact decimal timestamp", () => {
+      const tag = C.createTag({ timestamp: 872.412, category: "Vision", evaluation: "Mistake", note: "  No ward  " });
+      assertEqual(tag.timestamp, 872.412);
+      assertEqual(tag.category, "Vision");
+      assertEqual(tag.evaluation, "Mistake");
+      assertEqual(tag.note, "No ward", "note is trimmed");
+      assert(!Number.isNaN(Date.parse(tag.createdAt)), "createdAt is an ISO date");
+    });
+    test("ids are unique", () => {
+      const ids = new Set(Array.from({ length: 200 }, () => C.createTag({ timestamp: 1 }).id));
+      assertEqual(ids.size, 200);
+    });
+    test("unknown evaluation falls back to Neutral", () => {
+      assertEqual(C.createTag({ timestamp: 1, evaluation: "Great" }).evaluation, "Neutral");
+    });
+    test("sorts by timestamp without changing the input", () => {
+      const input = [makeTag(30), makeTag(5), makeTag(12.5)];
+      const sorted = C.sortTags(input);
+      assertEqual(sorted.map((t) => t.timestamp), [5, 12.5, 30]);
+      assertEqual(input.map((t) => t.timestamp), [30, 5, 12.5], "original untouched");
+    });
+    test("duplicate timestamps are kept, ordered by creation time", () => {
+      const later = makeTag(10, { id: "b", createdAt: "2026-12-14T18:31:00.000Z" });
+      const earlier = makeTag(10, { id: "a", createdAt: "2026-12-14T18:30:00.000Z" });
+      assertEqual(C.sortTags([later, earlier]).map((t) => t.id), ["a", "b"]);
+    });
+
+    /* ---------- Navigation ---------- */
+
+    group("Previous / next / current tag");
+    const navTags = [makeTag(10), makeTag(20), makeTag(30)];
+    test("next tag from the middle", () => assertEqual(C.findNextTag(navTags, 15).timestamp, 20));
+    test("previous tag from the middle", () => assertEqual(C.findPreviousTag(navTags, 25).timestamp, 20));
+    test("standing on a tag moves past it", () => {
+      assertEqual(C.findNextTag(navTags, 20).timestamp, 30);
+      assertEqual(C.findPreviousTag(navTags, 20).timestamp, 10);
+      assertEqual(C.findNextTag(navTags, 20.3).timestamp, 30, "within tolerance");
+    });
+    test("null at the ends and for an empty list", () => {
+      assertEqual(C.findNextTag(navTags, 30), null);
+      assertEqual(C.findPreviousTag(navTags, 10), null);
+      assertEqual(C.findNextTag([], 0), null);
+      assertEqual(C.findPreviousTag([], 100), null);
+    });
+    test("current tag only within the window", () => {
+      assertEqual(C.findCurrentTag(navTags, 22).timestamp, 20);
+      assertEqual(C.findCurrentTag(navTags, 29), null, "more than 8s after 20");
+      assertEqual(C.findCurrentTag(navTags, 5), null, "before any tag");
+    });
+    test("clampTime keeps seeks inside the video", () => {
+      assertEqual(C.clampTime(-3, 100), 0);
+      assertEqual(C.clampTime(150, 100), 100);
+      assertEqual(C.clampTime(42.5, 100), 42.5);
+      assertEqual(C.clampTime(10, NaN), 0);
+    });
+
+    /* ---------- Video identification ---------- */
+
+    group("getVideoId");
+    test("combines name, size and last modified", () => {
+      const id = C.getVideoId({ name: "ranked.mp4", size: 123, lastModified: 456 });
+      assertEqual(id, "ranked.mp4|123|456");
+    });
+    test("same name but different size gives a different id", () => {
+      const a = C.getVideoId({ name: "game.mp4", size: 1, lastModified: 5 });
+      const b = C.getVideoId({ name: "game.mp4", size: 2, lastModified: 5 });
+      assert(a !== b);
+    });
+
+    /* ---------- Filtering and search ---------- */
+
+    group("filterTags");
+    const filterInput = [
+      makeTag(1, { category: "Vision", evaluation: "Mistake", note: "No ward before drake" }),
+      makeTag(2, { category: "Macro", evaluation: "Good Play", note: "Good rotation to drake" }),
+      makeTag(3, { category: "Vision", evaluation: "Good Play", note: "" }),
+    ];
+    const timestamps = (tags) => tags.map((t) => t.timestamp);
+    test("no filters returns everything", () => assertEqual(timestamps(C.filterTags(filterInput, {})), [1, 2, 3]));
+    test("by category", () => assertEqual(timestamps(C.filterTags(filterInput, { category: "Vision" })), [1, 3]));
+    test("by evaluation", () => assertEqual(timestamps(C.filterTags(filterInput, { evaluation: "Good Play" })), [2, 3]));
+    test("search is case-insensitive", () => assertEqual(timestamps(C.filterTags(filterInput, { search: "DRAKE" })), [1, 2]));
+    test("search also matches the category name", () => {
+      assertEqual(timestamps(C.filterTags(filterInput, { search: "vision" })), [1, 3]);
+    });
+    test("filters combine", () => {
+      assertEqual(timestamps(C.filterTags(filterInput, { search: "drake", category: "Vision", evaluation: "Mistake" })), [1]);
+    });
+    test("whitespace-only search is ignored", () => assertEqual(C.filterTags(filterInput, { search: "   " }).length, 3));
+
+    /* ---------- Timeline ---------- */
+
+    group("Timeline markers");
+    test("marker position is timestamp / duration * 100", () => {
+      assertEqual(C.getMarkerPosition(450, 1800), 25);
+      assertEqual(C.getMarkerPosition(0, 1800), 0);
+      assertEqual(C.getMarkerPosition(2000, 1800), 100, "clamped");
+      assertEqual(C.getMarkerPosition(10, 0), 0, "no duration");
+    });
+    test("close markers are grouped, distant ones are not", () => {
+      // 1000px track, 100s video: 1s = 10px. Tags at 10s and 10.5s are 5px apart.
+      const groups = C.groupMarkers([makeTag(10), makeTag(10.5), makeTag(50)], 100, 1000);
+      assertEqual(groups.map((g) => g.tags.length), [2, 1]);
+      assertEqual(groups[0].position, 10);
+    });
+    test("the same tags separate on a wider track", () => {
+      const groups = C.groupMarkers([makeTag(10), makeTag(10.5)], 100, 4000);
+      assertEqual(groups.length, 2);
+    });
+
+    /* ---------- Validation ---------- */
+
+    group("validateReview / sanitizeTag");
+    const validReview = {
+      version: 1,
+      video: { name: "game.mp4", size: 100, lastModified: 5, duration: 60 },
+      exportedAt: "2026-12-14T18:30:00.000Z",
+      tags: [makeTag(20, { category: "Vision" }), makeTag(10)],
+    };
+    test("accepts a valid review and sorts its tags", () => {
+      const result = C.validateReview(validReview);
+      assert(result.ok, result.error);
+      assertEqual(result.tags.map((t) => t.timestamp), [10, 20]);
+      assertEqual(result.video.name, "game.mp4");
+      assertEqual(result.skipped, 0);
+    });
+    test("rejects non-objects, arrays and unrelated JSON", () => {
+      assert(!C.validateReview(null).ok);
+      assert(!C.validateReview("text").ok);
+      assert(!C.validateReview([1, 2]).ok);
+      assert(!C.validateReview({ hello: "world" }).ok);
+    });
+    test("rejects unknown versions and missing tags", () => {
+      assert(!C.validateReview({ ...validReview, version: 2 }).ok);
+      assert(!C.validateReview({ version: 1, tags: "nope" }).ok);
+    });
+    test("skips invalid tags and keeps valid ones", () => {
+      const result = C.validateReview({
+        version: 1,
+        tags: [makeTag(5), { timestamp: "5" }, { timestamp: -1 }, null, { note: "no time" }, makeTag(5)],
+      });
+      assertEqual(result.tags.length, 1);
+      assertEqual(result.skipped, 5, "4 invalid + 1 repeated id");
+      assertEqual(result.video, null, "missing video metadata is allowed");
+    });
+    test("drops unknown fields and fixes bad values", () => {
+      const clean = C.sanitizeTag({
+        id: "x", timestamp: 3, category: "", evaluation: "Amazing", note: 42,
+        createdAt: "not a date", onclick: "alert(1)",
+      });
+      assertEqual(Object.keys(clean).sort(), ["category", "createdAt", "evaluation", "id", "note", "timestamp"]);
+      assertEqual(clean.category, "Other");
+      assertEqual(clean.evaluation, "Neutral");
+      assertEqual(clean.note, "");
+      assert(!Number.isNaN(Date.parse(clean.createdAt)));
+    });
+    test("HTML in notes is kept as plain text, not removed", () => {
+      const clean = C.sanitizeTag(makeTag(1, { note: "<img src=x onerror=alert(1)>" }));
+      assertEqual(clean.note, "<img src=x onerror=alert(1)>");
+    });
+    test("very long notes are truncated", () => {
+      assertEqual(C.sanitizeTag(makeTag(1, { note: "a".repeat(5000) })).note.length, 2000);
+    });
+    test("videoMatches compares name, size and last modified", () => {
+      const loaded = { name: "game.mp4", size: 100, lastModified: 5, duration: 60 };
+      assert(C.videoMatches(validReview.video, loaded));
+      assert(!C.videoMatches({ ...validReview.video, size: 101 }, loaded));
+      assert(!C.videoMatches(null, loaded));
+    });
+
+    /* ---------- Import merging ---------- */
+
+    group("mergeTags");
+    test("adds new tags and keeps the result sorted", () => {
+      const result = C.mergeTags([makeTag(10)], [makeTag(5), makeTag(20)]);
+      assertEqual(result.tags.map((t) => t.timestamp), [5, 10, 20]);
+      assertEqual(result.added, 2);
+      assertEqual(result.duplicates, 0);
+    });
+    test("importing the same tags twice adds nothing", () => {
+      const existing = [makeTag(5), makeTag(10)];
+      const result = C.mergeTags(existing, existing.map((t) => ({ ...t })));
+      assertEqual(result.added, 0);
+      assertEqual(result.duplicates, 2);
+      assertEqual(result.tags.length, 2);
+    });
+    test("same moment and content with a different id is a duplicate", () => {
+      const result = C.mergeTags([makeTag(5, { note: "x" })], [makeTag(5.004, { id: "other", note: "x" })]);
+      assertEqual(result.added, 0);
+    });
+    test("same moment with a different note is not a duplicate", () => {
+      const result = C.mergeTags([makeTag(5, { note: "x" })], [makeTag(5, { id: "other", note: "y" })]);
+      assertEqual(result.added, 1);
+    });
+
+    /* ---------- Export formatting ---------- */
+
+    group("Exports");
+    const exportReview = {
+      version: 1,
+      video: { name: "ranked_game.mp4", size: 1, lastModified: 1, duration: 1842.52 },
+      tags: [
+        makeTag(872.412, { category: "Vision", evaluation: "Mistake", note: "No ward before drake, facechecked river." }),
+        makeTag(1125, { category: "Objectives", evaluation: "Good Play", note: "Delayed dragon until the enemy jungler showed top." }),
+        makeTag(1500, { category: "Macro", evaluation: "Neutral", note: "" }),
+      ],
+    };
+    test("summarizeTags counts evaluations and categories", () => {
+      const summary = C.summarizeTags(exportReview.tags);
+      assertEqual([summary.total, summary.mistakes, summary.goodPlays, summary.neutral], [3, 1, 1, 1]);
+      assertEqual(summary.byCategory, { Vision: 1, Objectives: 1, Macro: 1 });
+    });
+    test("most frequent category", () => {
+      const tags = [makeTag(1, { category: "Macro" }), makeTag(2, { category: "Vision" }), makeTag(3, { category: "Vision" })];
+      assertEqual(C.summarizeTags(tags).mostFrequentCategory, "Vision");
+      assertEqual(C.summarizeTags([]).mostFrequentCategory, null);
+    });
+    test("Markdown output", () => {
+      const expected = [
+        "# VOD Review — ranked_game.mp4",
+        "",
+        "- Total Tags: 3",
+        "- Mistakes: 1",
+        "- Good Plays: 1",
+        "- Neutral: 1",
+        "",
+        "## 14:32 — Vision [Mistake]",
+        "",
+        "No ward before drake, facechecked river.",
+        "",
+        "## 18:45 — Objectives [Good Play]",
+        "",
+        "Delayed dragon until the enemy jungler showed top.",
+        "",
+        "## 25:00 — Macro [Neutral]",
+        "",
+        "_No note._",
+        "",
+      ].join("\n");
+      assertEqual(C.toMarkdown(exportReview), expected);
+    });
+    test("CSV output has a header and one row per tag", () => {
+      const lines = C.toCsv(exportReview).trim().split("\r\n");
+      assertEqual(lines[0], "time,seconds,category,evaluation,note,created_at");
+      assertEqual(lines.length, 4);
+      assertEqual(lines[1], '14:32,872.412,Vision,Mistake,"No ward before drake, facechecked river.",2026-12-14T18:30:00.000Z');
+    });
+    test("CSV escapes quotes, commas and new lines", () => {
+      assertEqual(C.escapeCsvField('He said "go"'), '"He said ""go"""');
+      assertEqual(C.escapeCsvField("a,b"), '"a,b"');
+      assertEqual(C.escapeCsvField("line1\nline2"), '"line1\nline2"');
+      assertEqual(C.escapeCsvField("plain"), "plain");
+    });
+    test("CSV neutralises spreadsheet formulas", () => {
+      assertEqual(C.escapeCsvField("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+      assertEqual(C.escapeCsvField("+1"), "'+1");
+      assertEqual(C.escapeCsvField("@cmd"), "'@cmd");
+    });
+    test("export file names are safe", () => {
+      assertEqual(C.getExportFileName("ranked game (1).mp4", "json"), "ranked_game_1_-review.json");
+      assertEqual(C.getExportFileName(".mp4", "md"), "vod-review.md");
+    });
+
+    /* ---------- Report ---------- */
+
+    function renderResults() {
+      const container = document.getElementById("results");
+      let lastGroup = null;
+      let list = null;
+      for (const result of results) {
+        if (result.group !== lastGroup) {
+          const heading = document.createElement("h2");
+          heading.textContent = result.group;
+          list = document.createElement("ol");
+          container.append(heading, list);
+          lastGroup = result.group;
+        }
+        const item = document.createElement("li");
+        item.className = result.passed ? "pass" : "fail";
+        item.textContent = `${result.passed ? "PASS" : "FAIL"}  ${result.name}`;
+        if (!result.passed) {
+          const pre = document.createElement("pre");
+          pre.textContent = result.message;
+          item.append(pre);
+        }
+        list.append(item);
+      }
+
+      const failed = results.filter((r) => !r.passed).length;
+      const summary = document.getElementById("summary");
+      summary.textContent = `${results.length - failed} passed, ${failed} failed, ${results.length} total`;
+      summary.className = failed === 0 ? "pass" : "fail";
+      document.title = `${failed === 0 ? "PASS" : "FAIL"} · VOD Tagger tests`;
+      console.log(summary.textContent);
+      // Exposed so the result can be read by automation as well as by eye.
+      window.testResults = { passed: results.length - failed, failed, total: results.length };
+    }
+
+    renderResults();
+  </script>
+</body>
+</html>
