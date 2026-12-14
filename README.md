@@ -1,1 +1,207 @@
-# vod-tagger
+# VOD Tagger
+
+A browser-based gameplay review tool for creating, organizing, and revisiting timestamped notes on local video recordings.
+
+Load a recording of your game, press **T** whenever something happens, pick a category, and keep watching. Every note is tied to the exact moment in the video, so one click takes you back to it.
+
+![VOD Tagger reviewing a sample recording](assets/screenshots/review.png)
+
+*The footage in the screenshots is synthetic, generated in the browser for this demo. It is not real gameplay.*
+
+## Why I built this
+
+When I review my own ranked games, I usually end up with notes like "died to gank around 14 min?" in a separate document. Going back to that moment means scrubbing through the recording to find it again, and the notes never stay connected to the video.
+
+VOD Tagger keeps the note and the moment together. It is built around the way I review League of Legends games (vision, objectives, teamfights and so on), but the categories are just data, so the same tool works for other games.
+
+## Features
+
+**Reviewing**
+- Load a local video with a file picker or drag and drop. Nothing is uploaded.
+- Press **T** (or click **Add Tag**) to capture the current time. The video pauses and a small editor opens.
+- Pick a category (Mechanics, Macro, Vision, Positioning, Decision Making, Objectives, Laning, Teamfight, Communication, Other) and an evaluation (Mistake, Good Play, Neutral), and optionally write a note.
+- **Enter** saves, **Esc** cancels, and playback resumes if it was playing. A note is optional, so a tag can be saved in one keystroke.
+- The editor remembers the last category and evaluation you used.
+
+**Managing tags**
+- Chronological tag list with click-to-seek, edit, delete with **Undo**, and clear all.
+- Optional lead-in: jump to a tag exactly, or 3 or 5 seconds before it to see what led up to it.
+- Search notes, and filter by category and evaluation.
+- The tag you just passed is highlighted during playback.
+- A timeline under the video shows colored markers for every tag. Markers that would overlap are grouped, and hovering shows the time, category and note.
+
+**Saving and sharing**
+- Tags save automatically in your browser (localStorage), per video.
+- Export a review as JSON (to re-import later), Markdown (readable, good for sending to a coach) or CSV (for spreadsheets).
+- Import a JSON review, with a warning if it was made for a different video, and a choice to merge or replace.
+
+**Summary**
+- Collapsible review summary: totals, most tagged category, tags per category, and mistakes per review interval (early / mid / late, with adjustable boundaries).
+
+## Technology
+
+Plain HTML, CSS and JavaScript (ES6+). No frameworks, build step, server or dependencies.
+
+Browser APIs used: HTML5 video, File API (`URL.createObjectURL`), Fullscreen API, `localStorage`, `Blob` downloads, `<dialog>`, `ResizeObserver`.
+
+## Getting started
+
+Open `index.html` in a recent version of Chrome, Edge, Firefox or Safari. That's it: there is nothing to install or build.
+
+To serve it locally instead (useful for testing exactly like GitHub Pages):
+
+```bash
+python -m http.server 8000
+# then open http://localhost:8000
+```
+
+### Deploying to GitHub Pages
+
+The app is static, so GitHub Pages can serve the repository root directly:
+
+1. Push the repository to GitHub.
+2. Go to **Settings → Pages**.
+3. Under **Build and deployment**, choose **Deploy from a branch**, branch `main`, folder `/ (root)`.
+4. The site will be published at `https://<username>.github.io/vod-tagger/`.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `T` | Tag the current moment |
+| `Space` | Play / pause |
+| `←` / `→` | Back / forward 5 seconds |
+| `Shift` + `←` / `→` | Back / forward 10 seconds |
+| `J` / `K` | Previous / next tag |
+| `M` | Mute / unmute |
+| `F` | Fullscreen |
+| `Enter` | Save the open tag (`Shift` + `Enter` for a new line) |
+| `Esc` | Cancel the tag editor or close a dialog |
+| `?` | Show the shortcut list |
+
+Shortcuts are ignored while typing in a text field, and they don't override browser shortcuts that use Ctrl, Cmd or Alt. If you reach a button with **Tab**, Space presses that button as usual; if you clicked a button with the mouse, Space still plays and pauses.
+
+## Project structure
+
+```
+vod-tagger/
+├── index.html          Page structure, icons and dialogs
+├── styles.css          All styling (design tokens at the top)
+├── review-core.js      Pure logic: formatting, sorting, filtering, validation, exports
+├── script.js           App state, DOM rendering and event handling
+├── tests/
+│   └── test.html       Browser-based unit tests for review-core.js
+├── assets/screenshots/ README images
+└── README.md
+```
+
+I split the logic into two files on purpose. `review-core.js` has no access to the page at all: every function takes data and returns data. That makes it easy to test (the test page just loads that one file) and keeps `script.js` focused on wiring the page together.
+
+## Data model
+
+Each tag is a plain object:
+
+```js
+{
+  id: "8b2f0c1e-…",                 // crypto.randomUUID(), with a fallback
+  timestamp: 872.412,               // seconds, exactly as the video reported it
+  category: "Vision",
+  evaluation: "Mistake",            // "Mistake" | "Good Play" | "Neutral"
+  note: "No ward before drake, facechecked river.",
+  createdAt: "2026-12-14T18:30:00.000Z"
+}
+```
+
+The timestamp is never rounded. `formatTime(872.412)` shows `14:32`, but seeking uses the original value, so a tag always lands on the same frame.
+
+All app data lives in one `state` object in `script.js` (current video, tags, filters, editor state, settings). Every change to the tag list goes through one function, `setTags()`, which sorts the tags, saves them and re-renders. Rendering functions only read from `state`.
+
+The exported JSON file wraps the tags with the video's metadata:
+
+```json
+{
+  "version": 1,
+  "video": { "name": "ranked_game.mp4", "size": 123456789, "lastModified": 1797273000000, "duration": 1842.52 },
+  "exportedAt": "2026-12-14T18:30:00.000Z",
+  "tags": []
+}
+```
+
+The same structure (without `exportedAt`) is what gets saved in localStorage.
+
+## How local video works
+
+The video file never leaves your computer and is never read into JavaScript memory. `URL.createObjectURL(file)` creates a temporary `blob:` URL that points the `<video>` element at the file on disk, and the browser streams it from there. When you load a different video, the old URL is released with `URL.revokeObjectURL()`.
+
+Because those URLs only last as long as the page, **after a refresh you need to select the video file again**. Your tags are still there: the start screen lists saved reviews, and choosing the same file restores its tags.
+
+Videos are matched to their saved tags by a lightweight identifier: `name|size|lastModified`. Browsers don't expose a file's full path, so this is the best fingerprint available without reading the whole file. It has two known weaknesses:
+
+- Two different files with the same name, byte size and modified time would share tags (unlikely, but possible).
+- Copying or re-downloading a file can change its modified time, so the same recording may start a fresh, empty review. Exporting and re-importing the JSON fixes this.
+
+## Privacy
+
+- Videos are played straight from your disk and are never uploaded or copied.
+- Tags and settings are stored only in this browser's localStorage. There are no accounts, servers, analytics or external requests.
+- Clearing your browser's site data deletes saved tags, so export reviews you want to keep.
+- The `.gitignore` excludes video files and exported reviews, so footage and personal notes don't end up in the repository by accident.
+
+## Technical decisions
+
+- **No framework.** The app is small enough that plain DOM code stays readable, and it made me learn how the browser actually works (events, rendering, storage) instead of a framework's abstractions.
+- **Rendering with `textContent`, never `innerHTML` for user data.** Notes can come from imported files written by someone else. Building elements with `createElement` and `textContent` means a note like `<img src=x onerror=alert(1)>` is shown as text and never executed.
+- **Validate everything that comes from storage or a file.** `sanitizeTag()` copies only known fields, checks their types, and drops invalid entries. Damaged saved data shows a warning (and a backup copy is kept) instead of crashing the app.
+- **Event delegation.** The tag list has one click listener for every tag, so re-rendering the list doesn't need listeners to be re-attached.
+- **Fullscreen the stage, not the `<video>`.** The tag editor sits on top of the video. Fullscreening the container keeps the editor visible, so you can tag without leaving fullscreen.
+- **Classic scripts instead of ES modules.** Modules don't load from `file://` URLs, and I wanted the app to work by just opening `index.html`. To avoid a pile of globals, `review-core.js` exposes a single `VodCore` object.
+- **CSV injection protection.** Text fields that start with `=`, `+`, `-` or `@` are prefixed with `'` in CSV exports, so spreadsheet apps don't run them as formulas.
+- **Honest summary.** The summary reports ties instead of picking one category arbitrarily, labels the early/mid/late split as adjustable review intervals, and says plainly that tag counts describe the review, not the player's skill.
+
+## Known limitations
+
+- After a refresh, the video file has to be selected again (browsers don't allow pages to reopen local files on their own).
+- The video identifier can collide or change, as described above.
+- Playback support depends on the browser. MP4 (H.264) and WebM work everywhere; MKV and HEVC depend on the browser and operating system. Unsupported files show an error message.
+- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved**, and the review can still be exported.
+- Two tabs reviewing the same video at the same time will overwrite each other's saves.
+- Categories are fixed in code (`CATEGORIES` in `review-core.js`); there is no UI for custom categories yet.
+- Desktop-first: the phone layout works, but keyboard shortcuts are the main way to use the app.
+
+## Testing
+
+### Automated tests
+
+Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs 54 unit tests against `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
+
+Covered: time formatting (including the cases from the spec, such as `59.9 → 00:59` and `3661 → 1:01:01`), tag creation and sorting, duplicate timestamps, previous/next tag navigation, video identifiers, filtering and search, timeline marker positions and grouping, import validation, merging and duplicate detection, summary counts, and Markdown/CSV output including escaping.
+
+### Manual testing
+
+These were checked in Chromium using short synthetic WebM clips recorded in the browser with `MediaRecorder` (no real footage):
+
+- Loading by file picker, switching videos, replacing a video (old object URL revoked), non-video files, and a damaged file (clear error message).
+- Browser-recorded WebM files that report an `Infinity` duration (the app works around this).
+- Tagging while playing and while paused, at `00:00`, and right before the end.
+- Holding T (only one tag), uppercase T (Caps Lock), and typing "t" inside a note.
+- Enter to save, Esc to cancel, playback resuming afterwards.
+- Editing, deleting, Undo, clear all, search and filters.
+- Lead-in seeking clamped at the start of the video, and J/K navigation.
+- Space, arrows, Shift+arrows, M and ? with real key presses, including Space with a mouse-focused button (plays/pauses), a Tab-focused button (presses the button) and the focused native video controls (no double toggle).
+- Refreshing and restoring a session, tags not leaking between videos, damaged saved data, and a simulated full storage.
+- JSON import of the same file twice (no duplicates), a file for a different video (warning), malformed JSON, and a file containing HTML/script in its fields (rendered as text).
+- Exported JSON, Markdown and CSV content.
+- Layout at phone width (375 px) and in a narrow desktop window.
+
+**Not verified yet:** real fullscreen (the embedded test browser didn't enter fullscreen, though the button and F key call the API correctly), videos longer than an hour (the time format is unit-tested, but I haven't played a real one), Firefox and Safari, and a full keyboard-only session with a screen reader.
+
+## Future improvements
+
+- Custom categories and game presets (for example Valorant or Rocket League), stored with each review.
+- Adjust a tag's timestamp while editing ("set to current time").
+- Export a single file that bundles several reviews, and compare mistakes across games.
+- Optional notes on a time range instead of a single moment.
+
+## AI assistance
+
+This project was built with an AI coding assistant (Claude Code). I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the initial code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. Changes I make from here on are my own.

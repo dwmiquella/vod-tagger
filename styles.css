@@ -13,7 +13,7 @@
 
   --text: #e8e9ec;
   --text-muted: #9a9fab;
-  --text-faint: #6e7380;
+  --text-faint: #878c98; /* ~5:1 contrast on panels, for small helper text */
 
   --accent: #7b86f0;
   --accent-hover: #8e98f5;

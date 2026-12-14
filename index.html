@@ -72,8 +72,8 @@
           <svg class="icon drop-icon"><use href="#i-upload"/></svg>
           <p class="drop-title">Drop your gameplay recording here</p>
           <p class="drop-sub">MP4 or WebM work best. Any format your browser can play is supported.</p>
-          <label class="btn btn-primary" for="picker">Browse files</label>
-          <input type="file" id="picker" class="visually-hidden" accept="video/*">
+          <button type="button" id="browse-btn" class="btn btn-primary">Browse files</button>
+          <input type="file" id="picker" class="visually-hidden" accept="video/*" tabindex="-1" aria-hidden="true">
           <p class="drop-hint">While watching, press <kbd>T</kbd> to tag the current moment.</p>
           <p class="drop-privacy">Your video stays on this device. Nothing is uploaded.</p>
           <div id="recent-reviews" class="recent-reviews" hidden>

@@ -50,6 +50,7 @@ const SETTINGS_KEY = "vod-tagger:settings";
 
 const dom = {
   picker: document.getElementById("picker"),
+  browseBtn: document.getElementById("browse-btn"),
   player: document.getElementById("player"),
   stage: document.getElementById("stage"),
   dropZone: document.getElementById("drop-zone"),
@@ -1349,6 +1350,7 @@ function setupFileInput() {
     dom.picker.value = "";
   });
   dom.changeVideoBtn.addEventListener("click", () => dom.picker.click());
+  dom.browseBtn.addEventListener("click", () => dom.picker.click());
 }
 
 function setupDragAndDrop() {
