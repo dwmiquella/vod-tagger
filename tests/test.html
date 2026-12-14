@@ -308,6 +308,22 @@
       assertEqual(C.summarizeTags(tags).mostFrequentCategory, "Vision");
       assertEqual(C.summarizeTags([]).mostFrequentCategory, null);
     });
+    test("a tie for most frequent category is reported, not guessed", () => {
+      const summary = C.summarizeTags([makeTag(1, { category: "Macro" }), makeTag(2, { category: "Vision" })]);
+      assertEqual(summary.mostFrequentCategory, null);
+      assertEqual(summary.isTopCategoryTied, true);
+    });
+    test("mistakes by review interval (boundaries inclusive at the start)", () => {
+      const tags = [
+        makeTag(100, { evaluation: "Mistake" }),
+        makeTag(899, { evaluation: "Mistake" }),   // 14:59 -> early
+        makeTag(900, { evaluation: "Mistake" }),   // 15:00 -> mid
+        makeTag(1499, { evaluation: "Mistake" }),  // 24:59 -> mid
+        makeTag(1500, { evaluation: "Mistake" }),  // 25:00 -> late
+        makeTag(1600, { evaluation: "Good Play" }), // not a mistake
+      ];
+      assertEqual(C.countMistakesByInterval(tags, 900, 1500), { early: 2, mid: 2, late: 1 });
+    });
     test("Markdown output", () => {
       const expected = [
         "# VOD Review — ranked_game.mp4",

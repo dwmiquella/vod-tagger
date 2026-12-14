@@ -36,6 +36,8 @@ const {
   validateReview,
   videoMatches,
   mergeTags,
+  summarizeTags,
+  countMistakesByInterval,
   toMarkdown,
   toCsv,
   getExportFileName,
@@ -111,6 +113,15 @@ const dom = {
   timelinePlayhead: document.getElementById("timeline-playhead"),
   timelineMarkers: document.getElementById("timeline-markers"),
   timelineTooltip: document.getElementById("timeline-tooltip"),
+  summaryPanel: document.getElementById("summary-panel"),
+  statTotal: document.getElementById("stat-total"),
+  statMistakes: document.getElementById("stat-mistakes"),
+  statGood: document.getElementById("stat-good"),
+  statTopCategory: document.getElementById("stat-top-category"),
+  categoryBars: document.getElementById("category-bars"),
+  intervalBars: document.getElementById("interval-bars"),
+  midStartInput: document.getElementById("mid-start"),
+  lateStartInput: document.getElementById("late-start"),
 };
 
 // All data the app works with lives here. Rendering functions read from
@@ -133,6 +144,9 @@ const state = {
   settings: {
     leadIn: 0,            // seconds to start before a tag when jumping to it
     speed: 1,
+    midStartMinutes: 15,  // review intervals for the summary (League defaults)
+    lateStartMinutes: 25,
+    summaryOpen: false,
     lastCategory: "Other",
     lastEvaluation: "Neutral",
   },
@@ -684,6 +698,11 @@ function loadSettings() {
     if ([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(saved.speed)) state.settings.speed = saved.speed;
     if (typeof saved.lastCategory === "string") state.settings.lastCategory = saved.lastCategory;
     if (EVALUATIONS.includes(saved.lastEvaluation)) state.settings.lastEvaluation = saved.lastEvaluation;
+    if (isValidInterval(saved.midStartMinutes, saved.lateStartMinutes)) {
+      state.settings.midStartMinutes = saved.midStartMinutes;
+      state.settings.lateStartMinutes = saved.lateStartMinutes;
+    }
+    if (typeof saved.summaryOpen === "boolean") state.settings.summaryOpen = saved.summaryOpen;
   } catch (error) {
     // Malformed settings: keep the defaults.
   }
@@ -912,6 +931,7 @@ function renderTags() {
   state.currentTagId = null;
   renderCurrentTag();
   renderTimeline();
+  renderSummary();
 }
 
 function renderEmptyState(visibleCount, total) {
@@ -1104,6 +1124,67 @@ function hideTimelineTooltip() {
   dom.timelineTooltip.hidden = true;
 }
 
+function renderSummary() {
+  dom.summaryPanel.hidden = state.video === null;
+  if (state.video === null) {
+    return;
+  }
+  const summary = summarizeTags(state.tags);
+  dom.statTotal.textContent = summary.total;
+  dom.statMistakes.textContent = summary.mistakes;
+  dom.statGood.textContent = summary.goodPlays;
+  dom.statTopCategory.textContent = summary.isTopCategoryTied ? "Tied" : summary.mostFrequentCategory || "–";
+
+  // Category bars, largest first.
+  const categoryRows = Object.entries(summary.byCategory)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => ({ label: name, count, color: getCategoryColor(name) }));
+  renderBars(dom.categoryBars, categoryRows, "No tags yet.");
+
+  const { midStartMinutes, lateStartMinutes } = state.settings;
+  const midStart = midStartMinutes * 60;
+  const lateStart = lateStartMinutes * 60;
+  const intervals = countMistakesByInterval(state.tags, midStart, lateStart);
+  const mistakeColor = "var(--danger)";
+  renderBars(
+    dom.intervalBars,
+    [
+      { label: `Early (${formatTime(0)}–${formatTime(midStart - 1)})`, count: intervals.early, color: mistakeColor },
+      { label: `Mid (${formatTime(midStart)}–${formatTime(lateStart - 1)})`, count: intervals.mid, color: mistakeColor },
+      { label: `Late (${formatTime(lateStart)}+)`, count: intervals.late, color: mistakeColor },
+    ],
+    null
+  );
+}
+
+/** Simple horizontal bars: each width is the count relative to the largest count. */
+function renderBars(container, rows, emptyText) {
+  if (rows.length === 0 && emptyText) {
+    container.replaceChildren(createTextElement("p", "bars-empty", emptyText));
+    return;
+  }
+  const max = Math.max(1, ...rows.map((row) => row.count));
+  container.replaceChildren(
+    ...rows.map((row) => {
+      const element = document.createElement("div");
+      element.className = "bar-row";
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.width = `${(row.count / max) * 100}%`;
+      fill.style.setProperty("--bar-color", row.color);
+      track.append(fill);
+      element.append(createTextElement("span", "", row.label), track, createTextElement("span", "bar-count mono", row.count));
+      return element;
+    })
+  );
+}
+
+function isValidInterval(midMinutes, lateMinutes) {
+  return Number.isInteger(midMinutes) && Number.isInteger(lateMinutes) && midMinutes >= 1 && lateMinutes > midMinutes && lateMinutes <= 300;
+}
+
 function hasActiveFilters() {
   const { search, category, evaluation } = state.filters;
   return search.trim() !== "" || category !== "all" || evaluation !== "all";
@@ -1188,6 +1269,13 @@ function handleGlobalKeydown(event) {
   // A focused <video> already handles Space and arrows with its native
   // controls; handling them here too would toggle or seek twice.
   if (target === player && isPlaybackKey) {
+    return;
+  }
+  // Keyboard users who Tab to a button (or a <summary>) expect Space to press
+  // it. :focus-visible is only true for keyboard focus, so a button focused
+  // by a mouse click still lets Space mean play/pause.
+  const isControl = ["BUTTON", "SUMMARY", "A"].includes(target.tagName);
+  if (key === " " && isControl && target.matches(":focus-visible")) {
     return;
   }
   // A focused <select> uses arrows, Space and Enter to change its value.
@@ -1357,6 +1445,30 @@ function setupTimeline() {
   new ResizeObserver(() => renderTimeline()).observe(dom.timelineTrack);
 }
 
+function setupSummary() {
+  dom.summaryPanel.addEventListener("toggle", () => {
+    state.settings.summaryOpen = dom.summaryPanel.open;
+    saveSettings();
+  });
+  const handleIntervalChange = () => {
+    const mid = Number(dom.midStartInput.value);
+    const late = Number(dom.lateStartInput.value);
+    if (!isValidInterval(mid, late)) {
+      // Leave the inputs for the user to fix, but don't use invalid values.
+      dom.midStartInput.setCustomValidity("Mid must start before late.");
+      dom.midStartInput.reportValidity();
+      return;
+    }
+    dom.midStartInput.setCustomValidity("");
+    state.settings.midStartMinutes = mid;
+    state.settings.lateStartMinutes = late;
+    saveSettings();
+    renderSummary();
+  };
+  dom.midStartInput.addEventListener("change", handleIntervalChange);
+  dom.lateStartInput.addEventListener("change", handleIntervalChange);
+}
+
 function setupTagging() {
   document.addEventListener("keydown", handleGlobalKeydown);
   dom.addTagBtn.addEventListener("click", requestNewTag);
@@ -1426,6 +1538,9 @@ function applySettings() {
   dom.leadInSelect.value = String(state.settings.leadIn);
   dom.speedSelect.value = String(state.settings.speed);
   setPlaybackSpeed(state.settings.speed);
+  dom.midStartInput.value = state.settings.midStartMinutes;
+  dom.lateStartInput.value = state.settings.lateStartMinutes;
+  dom.summaryPanel.open = state.settings.summaryOpen;
 }
 
 function setupImportExport() {
@@ -1482,6 +1597,7 @@ function init() {
   setupFilters();
   setupImportExport();
   setupTimeline();
+  setupSummary();
   renderVideoInfo();
   renderPlaybackState();
   renderTags();

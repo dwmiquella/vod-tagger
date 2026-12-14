@@ -166,6 +166,34 @@
           Add Tag <kbd>T</kbd>
         </button>
       </div>
+
+      <details id="summary-panel" class="summary-panel" hidden>
+        <summary class="summary-toggle">Review summary</summary>
+        <div class="summary-body">
+          <dl class="stat-row">
+            <div class="stat"><dt>Tags</dt><dd id="stat-total" class="mono">0</dd></div>
+            <div class="stat"><dt>Mistakes</dt><dd id="stat-mistakes" class="mono">0</dd></div>
+            <div class="stat"><dt>Good plays</dt><dd id="stat-good" class="mono">0</dd></div>
+            <div class="stat"><dt>Most tagged</dt><dd id="stat-top-category">–</dd></div>
+          </dl>
+          <div class="summary-columns">
+            <section>
+              <h3 class="summary-heading">Tags by category</h3>
+              <div id="category-bars" class="bars"></div>
+            </section>
+            <section>
+              <h3 class="summary-heading">Mistakes by review interval</h3>
+              <div id="interval-bars" class="bars"></div>
+              <div class="interval-settings">
+                <label>Mid from <input type="number" id="mid-start" class="input input-tiny" min="1" max="300" step="1"> min</label>
+                <label>Late from <input type="number" id="late-start" class="input input-tiny" min="2" max="300" step="1"> min</label>
+              </div>
+              <p class="summary-note">Intervals default to common League of Legends review splits. Change them to suit your game; they aren't fixed game phases.</p>
+            </section>
+          </div>
+          <p class="summary-note">These numbers count what you chose to tag in this review. They don't measure skill on their own.</p>
+        </div>
+      </details>
     </section>
 
     <aside class="sidebar" aria-labelledby="review-title">

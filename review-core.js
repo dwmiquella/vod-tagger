@@ -350,12 +350,11 @@ const VodCore = (function () {
     for (const tag of tags) {
       byCategory[tag.category] = (byCategory[tag.category] || 0) + 1;
     }
-    let mostFrequentCategory = null;
-    for (const [name, count] of Object.entries(byCategory)) {
-      if (mostFrequentCategory === null || count > byCategory[mostFrequentCategory]) {
-        mostFrequentCategory = name;
-      }
-    }
+    // If several categories share the top count, report the tie instead of
+    // picking one arbitrarily.
+    const topCount = Math.max(0, ...Object.values(byCategory));
+    const topCategories = Object.keys(byCategory).filter((name) => byCategory[name] === topCount);
+    const mostFrequentCategory = topCategories.length === 1 ? topCategories[0] : null;
     return {
       total: tags.length,
       mistakes: tags.filter((t) => t.evaluation === "Mistake").length,
@@ -363,7 +362,23 @@ const VodCore = (function () {
       neutral: tags.filter((t) => t.evaluation === "Neutral").length,
       byCategory,
       mostFrequentCategory,
+      isTopCategoryTied: topCategories.length > 1,
     };
+  }
+
+  /**
+   * Count mistakes in three review intervals. The boundaries are passed in
+   * (in seconds) because they are a user setting, not fixed game phases.
+   */
+  function countMistakesByInterval(tags, midStart, lateStart) {
+    const counts = { early: 0, mid: 0, late: 0 };
+    for (const tag of tags) {
+      if (tag.evaluation !== "Mistake") continue;
+      if (tag.timestamp < midStart) counts.early += 1;
+      else if (tag.timestamp < lateStart) counts.mid += 1;
+      else counts.late += 1;
+    }
+    return counts;
   }
 
   function toMarkdown(review) {
@@ -425,6 +440,7 @@ const VodCore = (function () {
     videoMatches,
     mergeTags,
     summarizeTags,
+    countMistakesByInterval,
     toMarkdown,
     toCsv,
     escapeCsvField,
