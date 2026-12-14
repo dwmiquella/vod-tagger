@@ -5,13 +5,28 @@
      1. DOM references and application state
      2. Video loading
      3. Playback
-     4. Rendering
-     5. Event listeners
+     4. Tag editor
+     5. Tag management
+     6. Rendering
+     7. Keyboard shortcuts
+     8. Event listeners
    ========================================================================== */
 
 "use strict";
 
-const { formatTime } = VodCore;
+const {
+  CATEGORIES,
+  EVALUATIONS,
+  getCategoryColor,
+  formatTime,
+  clampTime,
+  createTag,
+  sortTags,
+  findPreviousTag,
+  findNextTag,
+  findCurrentTag,
+  filterTags,
+} = VodCore;
 
 /* ---------- 1. DOM references and application state ---------- */
 
@@ -33,6 +48,27 @@ const dom = {
   forwardBtn: document.getElementById("forward-btn"),
   currentTime: document.getElementById("current-time"),
   duration: document.getElementById("duration"),
+  addTagBtn: document.getElementById("add-tag-btn"),
+  leadInSelect: document.getElementById("lead-in-select"),
+  editor: document.getElementById("tag-editor"),
+  editorTitle: document.getElementById("editor-title"),
+  editorTime: document.getElementById("editor-time"),
+  categoryOptions: document.getElementById("category-options"),
+  evaluationOptions: document.getElementById("evaluation-options"),
+  noteInput: document.getElementById("note-input"),
+  editorCancel: document.getElementById("editor-cancel"),
+  tagList: document.getElementById("tags"),
+  tagCount: document.getElementById("tag-count"),
+  tagEmpty: document.getElementById("tag-empty"),
+  tagEmptyText: document.getElementById("tag-empty-text"),
+  clearFiltersBtn: document.getElementById("clear-filters-btn"),
+  clearTagsBtn: document.getElementById("clear-tags-btn"),
+  searchInput: document.getElementById("search-input"),
+  categoryFilter: document.getElementById("category-filter"),
+  evaluationFilter: document.getElementById("evaluation-filter"),
+  toast: document.getElementById("toast"),
+  toastText: document.getElementById("toast-text"),
+  toastAction: document.getElementById("toast-action"),
 };
 
 // All data the app works with lives here. Rendering functions read from
@@ -42,7 +78,20 @@ const state = {
   objectUrl: null,        // temporary blob: URL for the current file (never saved)
   isVideoReady: false,    // true once metadata has loaded and the video can be played
   isFixingDuration: false,
+  tags: [],               // always kept sorted by timestamp
+  filters: { search: "", category: "all", evaluation: "all" },
+  editor: null,           // { mode, tagId, timestamp, wasPlaying, returnFocus } while the editor is open
+  lastDeleted: null,      // the most recently deleted tag, kept briefly for Undo
+  lastJump: null,         // { tagTime, seekTime } from the most recent jump to a tag
+  currentTagId: null,     // tag highlighted during playback
+  settings: {
+    leadIn: 0,            // seconds to start before a tag when jumping to it
+    lastCategory: "Other",
+    lastEvaluation: "Neutral",
+  },
 };
+
+let toastTimer = null;
 
 const player = dom.player;
 
@@ -60,6 +109,7 @@ function loadVideo(file) {
   }
 
   hideBanner();
+  closeEditor({ restorePlayback: false });
   releaseObjectUrl();
 
   // createObjectURL gives the <video> element a pointer to the file on disk.
@@ -72,6 +122,8 @@ function loadVideo(file) {
     duration: null,
   };
   state.isVideoReady = false;
+  state.tags = [];
+  state.lastJump = null;
 
   dom.dropZone.hidden = true;
   dom.loading.hidden = false;
@@ -80,6 +132,7 @@ function loadVideo(file) {
 
   renderVideoInfo();
   renderPlaybackState();
+  renderTags();
 }
 
 function releaseObjectUrl() {
@@ -91,9 +144,11 @@ function releaseObjectUrl() {
 
 /** Return to the "no video" state, e.g. after a file fails to load. */
 function unloadVideo() {
+  closeEditor({ restorePlayback: false });
   state.video = null;
   state.isVideoReady = false;
   state.isFixingDuration = false;
+  state.tags = [];
   player.removeAttribute("src");
   player.load();
   releaseObjectUrl();
@@ -103,6 +158,7 @@ function unloadVideo() {
   dom.dropZone.hidden = false;
   renderVideoInfo();
   renderPlaybackState();
+  renderTags();
 }
 
 function handleLoadedMetadata() {
@@ -177,10 +233,246 @@ function skipBy(seconds) {
   if (!hasPlayableVideo()) {
     return;
   }
-  player.currentTime = Math.min(Math.max(player.currentTime + seconds, 0), player.duration);
+  player.currentTime = clampTime(player.currentTime + seconds, player.duration);
 }
 
-/* ---------- 4. Rendering ---------- */
+/* ---------- 4. Tag editor ---------- */
+
+/**
+ * Called by the T key and the Add Tag button. The time is read first,
+ * before anything else happens, so the tag marks the exact moment the
+ * key was pressed.
+ */
+function requestNewTag() {
+  if (!hasPlayableVideo()) {
+    showToast("Load a video before adding tags.");
+    return;
+  }
+  const timestamp = player.currentTime;
+  openEditor({
+    mode: "create",
+    timestamp,
+    category: state.settings.lastCategory,
+    evaluation: state.settings.lastEvaluation,
+    note: "",
+  });
+}
+
+function editTag(tagId) {
+  const tag = state.tags.find((t) => t.id === tagId);
+  if (!tag) {
+    return;
+  }
+  openEditor({ mode: "edit", tagId: tag.id, ...tag });
+}
+
+function openEditor({ mode, tagId = null, timestamp, category, evaluation, note }) {
+  // If the editor is already open (e.g. editing another tag), discard that first.
+  if (state.editor) {
+    closeEditor({ restorePlayback: false });
+  }
+  const wasPlaying = !player.paused;
+  player.pause();
+
+  state.editor = {
+    mode,
+    tagId,
+    timestamp,
+    wasPlaying,
+    returnFocus: document.activeElement,
+  };
+
+  dom.editorTitle.textContent = mode === "create" ? "New tag" : "Edit tag";
+  dom.editorTime.textContent = formatTime(timestamp);
+  setCheckedRadio("category", category);
+  setCheckedRadio("evaluation", evaluation);
+  dom.noteInput.value = note;
+  dom.editor.hidden = false;
+  dom.noteInput.focus();
+}
+
+/** Save whatever is in the editor, then close it. */
+function saveEditor() {
+  const editor = state.editor;
+  if (!editor) {
+    return;
+  }
+  const values = {
+    category: getCheckedRadio("category") || "Other",
+    evaluation: getCheckedRadio("evaluation") || "Neutral",
+    note: dom.noteInput.value,
+  };
+  // Remember the choices so the next quick tag starts with them.
+  state.settings.lastCategory = values.category;
+  state.settings.lastEvaluation = values.evaluation;
+
+  if (editor.mode === "create") {
+    addTag(createTag({ timestamp: editor.timestamp, ...values }));
+  } else {
+    updateTag(editor.tagId, values);
+  }
+  closeEditor({ restorePlayback: true });
+}
+
+function closeEditor({ restorePlayback }) {
+  const editor = state.editor;
+  if (!editor) {
+    return;
+  }
+  state.editor = null;
+  dom.editor.hidden = true;
+
+  if (restorePlayback && editor.wasPlaying && hasPlayableVideo()) {
+    player.play().catch(() => {
+      // Autoplay can be blocked; the user can press play themselves.
+    });
+  }
+  // Return focus to where the user was (e.g. the tag's edit button), or to
+  // the video stage so keyboard shortcuts keep working.
+  const target = editor.returnFocus;
+  if (target && target !== document.body && document.contains(target) && !dom.editor.contains(target)) {
+    target.focus({ preventScroll: true });
+  } else {
+    dom.stage.focus({ preventScroll: true });
+  }
+}
+
+function setCheckedRadio(name, value) {
+  const radio = dom.editor.querySelector(`input[name="${name}"][value="${CSS.escape(value)}"]`);
+  if (radio) {
+    radio.checked = true;
+  }
+}
+
+function getCheckedRadio(name) {
+  const radio = dom.editor.querySelector(`input[name="${name}"]:checked`);
+  return radio ? radio.value : null;
+}
+
+/** Build the category and evaluation chips from the data lists. */
+function buildEditorOptions() {
+  for (const category of CATEGORIES) {
+    dom.categoryOptions.append(createChip("category", category.name, category.color));
+  }
+  for (const evaluation of EVALUATIONS) {
+    dom.evaluationOptions.append(createChip("evaluation", evaluation, null));
+  }
+}
+
+function createChip(name, value, color) {
+  const label = document.createElement("label");
+  label.className = "chip";
+  const input = document.createElement("input");
+  input.type = "radio";
+  input.name = name;
+  input.value = value;
+  label.append(input);
+  if (color) {
+    label.style.setProperty("--chip-color", color);
+    label.append(createCategoryDot(color));
+  }
+  label.append(value);
+  return label;
+}
+
+/* ---------- 5. Tag management ---------- */
+
+/**
+ * Every change to the tag list goes through here, so sorting and
+ * re-rendering (and later, saving) happen in exactly one place.
+ */
+function setTags(newTags) {
+  state.tags = sortTags(newTags);
+  renderTags();
+}
+
+function addTag(tag) {
+  setTags([...state.tags, tag]);
+}
+
+function updateTag(tagId, changes) {
+  setTags(
+    state.tags.map((tag) =>
+      tag.id === tagId ? { ...tag, ...changes, note: changes.note.trim(), updatedAt: new Date().toISOString() } : tag
+    )
+  );
+}
+
+function deleteTag(tagId) {
+  const tag = state.tags.find((t) => t.id === tagId);
+  if (!tag) {
+    return;
+  }
+  state.lastDeleted = tag;
+  setTags(state.tags.filter((t) => t.id !== tagId));
+  showToast(`Deleted tag at ${formatTime(tag.timestamp)}.`, {
+    actionLabel: "Undo",
+    onAction: undoDelete,
+  });
+}
+
+function undoDelete() {
+  if (!state.lastDeleted) {
+    return;
+  }
+  addTag(state.lastDeleted);
+  state.lastDeleted = null;
+  hideToast();
+}
+
+function clearAllTags() {
+  if (state.tags.length === 0) {
+    return;
+  }
+  const confirmed = window.confirm(`Delete all ${state.tags.length} tags for this video? This can't be undone.`);
+  if (confirmed) {
+    state.lastDeleted = null;
+    setTags([]);
+  }
+}
+
+/**
+ * Jump to a tag. With a lead-in setting, start a few seconds earlier to
+ * see what led up to the moment. Playing/paused state is left unchanged.
+ */
+function seekToTag(tag) {
+  if (!hasPlayableVideo()) {
+    return;
+  }
+  const seekTime = clampTime(tag.timestamp - state.settings.leadIn, player.duration);
+  state.lastJump = { tagTime: tag.timestamp, seekTime };
+  player.currentTime = seekTime;
+  renderCurrentTag();
+}
+
+/**
+ * Position used for J/K navigation and highlighting. After jumping to a tag
+ * with a lead-in, the playhead sits a few seconds before it; until playback
+ * reaches the tag, treat the tag itself as "where we are".
+ */
+function getNavigationTime() {
+  const time = player.currentTime;
+  const jump = state.lastJump;
+  if (jump && time >= jump.seekTime - 0.25 && time <= jump.tagTime + 0.25) {
+    return jump.tagTime;
+  }
+  return time;
+}
+
+function jumpToAdjacentTag(direction) {
+  if (!hasPlayableVideo()) {
+    return;
+  }
+  const time = getNavigationTime();
+  const tag = direction < 0 ? findPreviousTag(state.tags, time) : findNextTag(state.tags, time);
+  if (tag) {
+    seekToTag(tag);
+  } else {
+    showToast(direction < 0 ? "No earlier tags." : "No later tags.");
+  }
+}
+
+/* ---------- 6. Rendering ---------- */
 
 function renderVideoInfo() {
   if (state.video) {
@@ -201,6 +493,7 @@ function renderPlaybackState() {
   dom.playBtn.disabled = !ready;
   dom.backBtn.disabled = !ready;
   dom.forwardBtn.disabled = !ready;
+  dom.addTagBtn.disabled = !ready;
 
   const isPlaying = ready && !player.paused;
   dom.playIcon.setAttribute("href", isPlaying ? "#i-pause" : "#i-play");
@@ -210,6 +503,148 @@ function renderPlaybackState() {
 
 function renderCurrentTime() {
   dom.currentTime.textContent = formatTime(state.video ? player.currentTime : 0);
+}
+
+/**
+ * Rebuild the tag list from state. Notes are user-written (or imported),
+ * so they are only ever inserted with textContent, never innerHTML. That
+ * way a note like "<img onerror=...>" shows up as plain text.
+ */
+function renderTags() {
+  const visibleTags = filterTags(state.tags, state.filters);
+  dom.tagList.replaceChildren(...visibleTags.map(createTagElement));
+
+  const total = state.tags.length;
+  const noun = total === 1 ? "tag" : "tags";
+  dom.tagCount.textContent =
+    visibleTags.length === total ? `${total} ${noun}` : `${visibleTags.length} of ${total} ${noun}`;
+  dom.clearTagsBtn.disabled = total === 0;
+
+  renderEmptyState(visibleTags.length, total);
+  state.currentTagId = null;
+  renderCurrentTag();
+}
+
+function renderEmptyState(visibleCount, total) {
+  const filtersActive = hasActiveFilters();
+  dom.tagEmpty.hidden = visibleCount > 0;
+  dom.clearFiltersBtn.hidden = !(filtersActive && total > 0);
+
+  if (!state.video) {
+    dom.tagEmptyText.textContent = "Load a recording to start a review.";
+  } else if (total === 0) {
+    dom.tagEmptyText.textContent = "No tags yet. Press T while watching to mark a moment.";
+  } else {
+    dom.tagEmptyText.textContent = "No tags match your filters.";
+  }
+}
+
+function createTagElement(tag) {
+  const item = document.createElement("li");
+  item.className = "tag-item";
+  item.dataset.id = tag.id;
+  item.style.setProperty("--tag-color", getCategoryColor(tag.category));
+
+  const main = document.createElement("button");
+  main.type = "button";
+  main.className = "tag-main";
+  main.dataset.action = "seek";
+  main.setAttribute(
+    "aria-label",
+    `Jump to ${formatTime(tag.timestamp)}, ${tag.category}, ${tag.evaluation}${tag.note ? `: ${tag.note}` : ""}`
+  );
+
+  const line = document.createElement("span");
+  line.className = "tag-line";
+
+  const time = createTextElement("span", "tag-time mono", formatTime(tag.timestamp));
+  const category = createTextElement("span", "tag-category", tag.category);
+  category.prepend(createCategoryDot(getCategoryColor(tag.category)));
+  const evaluation = createTextElement("span", `eval-badge ${evaluationClass(tag.evaluation)}`, tag.evaluation);
+  line.append(time, category, evaluation);
+
+  const note = createTextElement("span", "tag-note", tag.note || "No note");
+  if (!tag.note) {
+    note.classList.add("is-empty");
+  }
+  main.append(line, note);
+
+  const actions = document.createElement("div");
+  actions.className = "tag-actions";
+  actions.append(
+    createIconButton("edit", "i-edit", `Edit tag at ${formatTime(tag.timestamp)}`),
+    createIconButton("delete", "i-trash", `Delete tag at ${formatTime(tag.timestamp)}`)
+  );
+
+  item.append(main, actions);
+  return item;
+}
+
+function createTextElement(tagName, className, text) {
+  const element = document.createElement(tagName);
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function createCategoryDot(color) {
+  const dot = document.createElement("span");
+  dot.className = "category-dot";
+  dot.style.setProperty("--dot-color", color);
+  return dot;
+}
+
+function createIconButton(action, iconId, label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-ghost btn-icon";
+  button.dataset.action = action;
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  // The icon markup is a fixed string written here, not user data.
+  button.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${iconId}"/></svg>`;
+  return button;
+}
+
+/** "Good Play" -> "eval-good-play" */
+function evaluationClass(evaluation) {
+  return `eval-${evaluation.toLowerCase().replace(/\s+/g, "-")}`;
+}
+
+/**
+ * Highlight the tag the viewer just passed. Runs on every timeupdate, so it
+ * only touches the DOM when the highlighted tag actually changes.
+ */
+function renderCurrentTag() {
+  const time = state.video ? getNavigationTime() : 0;
+  const current = state.video ? findCurrentTag(state.tags, time) : null;
+  const currentId = current ? current.id : null;
+  if (currentId === state.currentTagId) {
+    return;
+  }
+  state.currentTagId = currentId;
+
+  for (const item of dom.tagList.children) {
+    const isCurrent = item.dataset.id === currentId;
+    item.classList.toggle("is-current", isCurrent);
+    if (isCurrent) {
+      item.scrollIntoView({ block: "nearest" });
+    }
+  }
+}
+
+function hasActiveFilters() {
+  const { search, category, evaluation } = state.filters;
+  return search.trim() !== "" || category !== "all" || evaluation !== "all";
+}
+
+function buildFilterOptions() {
+  for (const category of CATEGORIES) {
+    dom.categoryFilter.append(new Option(category.name, category.name));
+  }
+  for (const evaluation of EVALUATIONS) {
+    dom.evaluationFilter.append(new Option(evaluation, evaluation));
+  }
 }
 
 function showBanner(message, type = "error") {
@@ -222,7 +657,76 @@ function hideBanner() {
   dom.banner.hidden = true;
 }
 
-/* ---------- 5. Event listeners ---------- */
+/** Short message at the bottom of the screen, with an optional action like Undo. */
+function showToast(message, { actionLabel = null, onAction = null, duration = 5000 } = {}) {
+  clearTimeout(toastTimer);
+  dom.toastText.textContent = message;
+  dom.toastAction.hidden = !actionLabel;
+  dom.toastAction.textContent = actionLabel || "";
+  dom.toastAction.onclick = onAction; // single handler, replaced each time
+  dom.toast.hidden = false;
+  toastTimer = setTimeout(hideToast, duration);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  dom.toast.hidden = true;
+  dom.toastAction.onclick = null;
+}
+
+/* ---------- 7. Keyboard shortcuts ---------- */
+
+/** True when the key press is meant for a text field, not for the app. */
+function isTypingTarget(element) {
+  if (!element) {
+    return false;
+  }
+  if (element.isContentEditable || element.tagName === "TEXTAREA") {
+    return true;
+  }
+  if (element.tagName === "INPUT") {
+    const nonTextTypes = ["button", "checkbox", "radio", "range", "file", "submit", "reset", "color"];
+    return !nonTextTypes.includes(element.type);
+  }
+  return false;
+}
+
+function handleGlobalKeydown(event) {
+  // Leave browser and OS shortcuts (Ctrl+T, Cmd+F, Alt+Left...) alone.
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  if (state.editor) {
+    // While the editor is open, only Escape is handled globally (so it works
+    // even if focus moved outside the editor). Enter is handled by the form.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeEditor({ restorePlayback: true });
+    }
+    return;
+  }
+  if (isTypingTarget(event.target)) {
+    return;
+  }
+
+  if (event.key.toLowerCase() === "t") {
+    event.preventDefault();
+    // Holding T fires repeated keydown events; only the first should tag.
+    if (!event.repeat) {
+      requestNewTag();
+    }
+  }
+}
+
+function handleEditorKeydown(event) {
+  // Enter saves; Shift+Enter inserts a new line in the note.
+  if (event.key === "Enter" && !event.shiftKey && event.target.tagName !== "BUTTON") {
+    event.preventDefault();
+    saveEditor();
+  }
+}
+
+/* ---------- 8. Event listeners ---------- */
 
 function setupFileInput() {
   dom.picker.addEventListener("change", () => {
@@ -270,8 +774,14 @@ function setupPlayer() {
   player.addEventListener("error", handleVideoError);
   player.addEventListener("play", renderPlaybackState);
   player.addEventListener("pause", renderPlaybackState);
-  player.addEventListener("timeupdate", renderCurrentTime);
-  player.addEventListener("seeked", renderCurrentTime);
+  player.addEventListener("timeupdate", () => {
+    renderCurrentTime();
+    renderCurrentTag();
+  });
+  player.addEventListener("seeked", () => {
+    renderCurrentTime();
+    renderCurrentTag();
+  });
 
   dom.playBtn.addEventListener("click", togglePlayback);
   dom.backBtn.addEventListener("click", () => skipBy(-5));
@@ -279,12 +789,81 @@ function setupPlayer() {
   dom.bannerClose.addEventListener("click", hideBanner);
 }
 
+function setupTagging() {
+  document.addEventListener("keydown", handleGlobalKeydown);
+  dom.addTagBtn.addEventListener("click", requestNewTag);
+
+  dom.editor.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveEditor();
+  });
+  dom.editor.addEventListener("keydown", handleEditorKeydown);
+  dom.editorCancel.addEventListener("click", () => closeEditor({ restorePlayback: true }));
+
+  dom.leadInSelect.addEventListener("change", () => {
+    state.settings.leadIn = Number(dom.leadInSelect.value);
+  });
+}
+
+function setupTagList() {
+  // One listener on the list handles every tag (event delegation), so
+  // re-rendering the list doesn't require re-attaching listeners.
+  dom.tagList.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) {
+      return;
+    }
+    const tagId = button.closest(".tag-item").dataset.id;
+    const tag = state.tags.find((t) => t.id === tagId);
+    if (!tag) {
+      return;
+    }
+    if (button.dataset.action === "seek") {
+      seekToTag(tag);
+    } else if (button.dataset.action === "edit") {
+      editTag(tagId);
+    } else if (button.dataset.action === "delete") {
+      deleteTag(tagId);
+    }
+  });
+
+  dom.clearTagsBtn.addEventListener("click", clearAllTags);
+}
+
+function setupFilters() {
+  dom.searchInput.addEventListener("input", () => {
+    state.filters.search = dom.searchInput.value;
+    renderTags();
+  });
+  dom.categoryFilter.addEventListener("change", () => {
+    state.filters.category = dom.categoryFilter.value;
+    renderTags();
+  });
+  dom.evaluationFilter.addEventListener("change", () => {
+    state.filters.evaluation = dom.evaluationFilter.value;
+    renderTags();
+  });
+  dom.clearFiltersBtn.addEventListener("click", () => {
+    state.filters = { search: "", category: "all", evaluation: "all" };
+    dom.searchInput.value = "";
+    dom.categoryFilter.value = "all";
+    dom.evaluationFilter.value = "all";
+    renderTags();
+  });
+}
+
 function init() {
+  buildEditorOptions();
+  buildFilterOptions();
   setupFileInput();
   setupDragAndDrop();
   setupPlayer();
+  setupTagging();
+  setupTagList();
+  setupFilters();
   renderVideoInfo();
   renderPlaybackState();
+  renderTags();
 }
 
 init();

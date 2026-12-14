@@ -16,7 +16,11 @@
     <symbol id="i-back" viewBox="0 0 20 20"><path d="M9.5 5.5 5 10l4.5 4.5M15 5.5 10.5 10l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-forward" viewBox="0 0 20 20"><path d="M10.5 5.5 15 10l-4.5 4.5M5 5.5 9.5 10 5 14.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-upload" viewBox="0 0 20 20"><path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 13.5V16h12v-2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-film" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8h14M3 12h14M7 4v12M13 4v12" stroke="currentColor" stroke-width="1.2"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 20 20"><path d="M12.5 4.5l3 3L8 15H5v-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 20 20"><path d="M4.5 6h11M8 6V4.5h4V6m-6 0 .7 9.5h6.6L14 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m13 13 3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-film"viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8h14M3 12h14M7 4v12M13 4v12" stroke="currentColor" stroke-width="1.2"/></symbol>
   </svg>
 
   <header class="app-header">
@@ -53,6 +57,28 @@
           <p class="drop-privacy">Your video stays on this device. Nothing is uploaded.</p>
         </div>
 
+        <form id="tag-editor" class="tag-editor" hidden aria-labelledby="editor-title">
+          <div class="editor-head">
+            <span id="editor-title" class="editor-title">New tag</span>
+            <span id="editor-time" class="mono editor-time">00:00</span>
+          </div>
+          <fieldset class="chip-group">
+            <legend class="chip-legend">Category</legend>
+            <div id="category-options" class="chips"></div>
+          </fieldset>
+          <fieldset class="chip-group">
+            <legend class="chip-legend">Evaluation</legend>
+            <div id="evaluation-options" class="chips"></div>
+          </fieldset>
+          <label for="note-input" class="visually-hidden">Note (optional)</label>
+          <textarea id="note-input" class="note-input" rows="2" maxlength="2000" placeholder="Note (optional)"></textarea>
+          <div class="editor-actions">
+            <span class="editor-hint"><kbd>Enter</kbd> save <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Esc</kbd> cancel</span>
+            <button type="button" id="editor-cancel" class="btn btn-ghost btn-small">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-small">Save tag</button>
+          </div>
+        </form>
+
         <div id="loading" class="stage-overlay" hidden>Loading video…</div>
         <div id="drag-overlay" class="drag-overlay" hidden>Drop to load video</div>
       </div>
@@ -72,16 +98,61 @@
           <span class="time-sep">/</span>
           <span id="duration" class="mono">00:00</span>
         </span>
+
+        <span class="controls-spacer"></span>
+
+        <label class="control-field">
+          <span class="control-label">Jump to tag</span>
+          <select id="lead-in-select" class="select select-small">
+            <option value="0">Exact moment</option>
+            <option value="3">3s before</option>
+            <option value="5">5s before</option>
+          </select>
+        </label>
+        <button type="button" id="add-tag-btn" class="btn btn-primary add-tag-btn" disabled>
+          <svg class="icon"><use href="#i-tag"/></svg>
+          Add Tag <kbd>T</kbd>
+        </button>
       </div>
     </section>
 
-    <aside class="sidebar" aria-label="Review">
+    <aside class="sidebar" aria-labelledby="review-title">
       <div class="sidebar-head">
-        <h2 class="sidebar-title">Review</h2>
+        <h2 id="review-title" class="sidebar-title">Review</h2>
+        <span id="tag-count" class="tag-count">0 tags</span>
       </div>
-      <p class="sidebar-empty">Load a recording to start a review.</p>
+
+      <div class="sidebar-tools">
+        <div class="search-field">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <input type="search" id="search-input" class="input" placeholder="Search notes" aria-label="Search notes">
+        </div>
+        <div class="filter-row">
+          <select id="category-filter" class="select" aria-label="Filter by category">
+            <option value="all">All categories</option>
+          </select>
+          <select id="evaluation-filter" class="select" aria-label="Filter by evaluation">
+            <option value="all">All evaluations</option>
+          </select>
+        </div>
+      </div>
+
+      <ol id="tags" class="tag-list" aria-label="Tags"></ol>
+      <div id="tag-empty" class="sidebar-empty">
+        <p id="tag-empty-text">Load a recording to start a review.</p>
+        <button type="button" id="clear-filters-btn" class="btn btn-small" hidden>Clear filters</button>
+      </div>
+
+      <div class="sidebar-foot">
+        <button type="button" id="clear-tags-btn" class="btn btn-ghost btn-small" disabled>Clear all tags</button>
+      </div>
     </aside>
   </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-action" class="btn btn-small" hidden></button>
+  </div>
 
   <script src="review-core.js"></script>
   <script src="script.js"></script>
