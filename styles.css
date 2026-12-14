@@ -1225,6 +1225,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 12px;
+  max-width: calc(100vw - 32px);
   padding: 8px 10px 8px 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -1264,12 +1265,102 @@ kbd {
 
 /* ---------- Responsive ---------- */
 
+@media (max-width: 1100px) {
+  .summary-columns {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
+/* Tablets and narrow windows: stack the sidebar below the video. */
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: 1fr;
   }
 
+  .sidebar {
+    position: static;
+    max-height: none;
+  }
+
   .header-file {
     padding-left: 12px;
+  }
+}
+
+/* Phones */
+@media (max-width: 600px) {
+  .app-header {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 6px 12px;
+    padding: 8px 12px;
+  }
+
+  .header-file {
+    order: 3;
+    width: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .workspace {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  /* The video is too small to cover with the editor, so the editor
+     flows below the video instead of on top of it. */
+  .stage {
+    aspect-ratio: auto;
+  }
+
+  .player {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .tag-editor {
+    position: static;
+    max-height: none;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .drop-zone {
+    position: static;
+  }
+
+  .chip-legend {
+    float: none;
+    width: auto;
+    padding: 0 0 4px;
+  }
+
+  .chip-group {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .editor-hint {
+    display: none;
+  }
+
+  .editor-actions {
+    justify-content: flex-end;
+  }
+
+  .stat-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bar-row {
+    grid-template-columns: 110px 1fr 24px;
+  }
+
+  .tag-actions {
+    opacity: 1; /* no hover on touch screens */
   }
 }
