@@ -1,0 +1,33 @@
+# Gameplay recordings and other video files: never commit footage
+*.mp4
+*.webm
+*.mkv
+*.mov
+*.avi
+*.flv
+*.m4v
+*.ts
+*.wmv
+
+# Exported reviews may contain personal notes
+*-review.json
+*-review.md
+*-review.csv
+
+# Temporary files
+*.tmp
+*.log
+tmp/
+temp/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*~
+.claude/

@@ -1,14 +1,89 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOD Tagger</title>
+  <meta name="description" content="A browser-based gameplay review tool for creating, organizing, and revisiting timestamped notes on local video recordings.">
+  <link rel="stylesheet" href="styles.css">
+</head>
 <body>
-  <input type="file" id="picker" accept="video/*">
-  <video id="player" controls width="800"></video>
-  <ul id="tags"></ul>
-  <script>
-    const picker = document.getElementById("picker");
-    const player = document.getElementById("player");
-    const tagList = document.getElementById("tags");
-    // your code goes here
-  </script>
+  <!-- Small icon set, reused with <use href="#i-name">. Keeping them inline avoids extra requests. -->
+  <svg class="icon-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-logo" viewBox="0 0 20 20"><rect x="1.5" y="3.5" width="17" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v5.6l4.6-2.8z" fill="currentColor"/></symbol>
+    <symbol id="i-play" viewBox="0 0 20 20"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 20 20"><path d="M5.5 4.5h3v11h-3zm6 0h3v11h-3z" fill="currentColor"/></symbol>
+    <symbol id="i-back" viewBox="0 0 20 20"><path d="M9.5 5.5 5 10l4.5 4.5M15 5.5 10.5 10l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 20 20"><path d="M10.5 5.5 15 10l-4.5 4.5M5 5.5 9.5 10 5 14.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 20 20"><path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 13.5V16h12v-2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-film" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8h14M3 12h14M7 4v12M13 4v12" stroke="currentColor" stroke-width="1.2"/></symbol>
+  </svg>
+
+  <header class="app-header">
+    <div class="brand">
+      <svg class="icon brand-icon"><use href="#i-logo"/></svg>
+      <span class="brand-name">VOD Tagger</span>
+    </div>
+    <div class="header-file">
+      <svg class="icon"><use href="#i-film"/></svg>
+      <span id="file-name" class="file-name">No video loaded</span>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="change-video-btn" class="btn btn-ghost" hidden>Change video</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button type="button" id="banner-close" class="btn btn-ghost btn-small" aria-label="Dismiss message">Dismiss</button>
+  </div>
+
+  <main class="workspace">
+    <section class="player-column" aria-label="Video player">
+      <div id="stage" class="stage" tabindex="-1">
+        <video id="player" class="player" controls preload="metadata" hidden></video>
+
+        <div id="drop-zone" class="drop-zone">
+          <svg class="icon drop-icon"><use href="#i-upload"/></svg>
+          <p class="drop-title">Drop your gameplay recording here</p>
+          <p class="drop-sub">MP4 or WebM work best. Any format your browser can play is supported.</p>
+          <label class="btn btn-primary" for="picker">Browse files</label>
+          <input type="file" id="picker" class="visually-hidden" accept="video/*">
+          <p class="drop-hint">While watching, press <kbd>T</kbd> to tag the current moment.</p>
+          <p class="drop-privacy">Your video stays on this device. Nothing is uploaded.</p>
+        </div>
+
+        <div id="loading" class="stage-overlay" hidden>Loading video…</div>
+        <div id="drag-overlay" class="drag-overlay" hidden>Drop to load video</div>
+      </div>
+
+      <div class="controls" aria-label="Playback controls">
+        <button type="button" id="back-btn" class="btn btn-icon" aria-label="Rewind 5 seconds" title="Rewind 5s" disabled>
+          <svg class="icon"><use href="#i-back"/></svg>
+        </button>
+        <button type="button" id="play-btn" class="btn btn-icon" aria-label="Play" title="Play / Pause" disabled>
+          <svg class="icon"><use id="play-icon" href="#i-play"/></svg>
+        </button>
+        <button type="button" id="forward-btn" class="btn btn-icon" aria-label="Forward 5 seconds" title="Forward 5s" disabled>
+          <svg class="icon"><use href="#i-forward"/></svg>
+        </button>
+        <span class="time-display" aria-live="off">
+          <span id="current-time" class="mono">00:00</span>
+          <span class="time-sep">/</span>
+          <span id="duration" class="mono">00:00</span>
+        </span>
+      </div>
+    </section>
+
+    <aside class="sidebar" aria-label="Review">
+      <div class="sidebar-head">
+        <h2 class="sidebar-title">Review</h2>
+      </div>
+      <p class="sidebar-empty">Load a recording to start a review.</p>
+    </aside>
+  </main>
+
+  <script src="review-core.js"></script>
+  <script src="script.js"></script>
 </body>
 </html>
