@@ -223,6 +223,31 @@ kbd {
   color: var(--text);
 }
 
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.save-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.save-status.is-error {
+  color: #f29a9a;
+}
+
+.save-status.is-error::before {
+  background: var(--danger);
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -347,6 +372,42 @@ kbd {
 .drop-privacy {
   color: var(--text-faint);
   font-size: 12px;
+}
+
+.recent-reviews {
+  width: min(420px, 100%);
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+
+.recent-title {
+  margin: 0 0 6px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.recent-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  color: var(--text-muted);
+}
+
+.recent-list .recent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
 }
 
 .stage-overlay,

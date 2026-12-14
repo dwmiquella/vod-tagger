@@ -36,6 +36,7 @@
       <svg class="icon"><use href="#i-film"/></svg>
       <span id="file-name" class="file-name">No video loaded</span>
     </div>
+    <span id="save-status" class="save-status" role="status" hidden></span>
     <div class="header-actions">
       <button type="button" id="change-video-btn" class="btn btn-ghost" hidden>Change video</button>
       <button type="button" id="help-btn" class="btn btn-ghost" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
@@ -65,6 +66,10 @@
           <input type="file" id="picker" class="visually-hidden" accept="video/*">
           <p class="drop-hint">While watching, press <kbd>T</kbd> to tag the current moment.</p>
           <p class="drop-privacy">Your video stays on this device. Nothing is uploaded.</p>
+          <div id="recent-reviews" class="recent-reviews" hidden>
+            <p class="recent-title">Saved reviews in this browser. Select the same file again to continue:</p>
+            <ul id="recent-list" class="recent-list"></ul>
+          </div>
         </div>
 
         <form id="tag-editor" class="tag-editor" hidden aria-labelledby="editor-title">

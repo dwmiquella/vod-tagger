@@ -154,9 +154,86 @@ const VodCore = (function () {
     });
   }
 
+  /* ---------- Sessions and validation ---------- */
+
+  const REVIEW_VERSION = 1;
+  const MAX_NOTE_LENGTH = 2000;
+  const MAX_CATEGORY_LENGTH = 40;
+
+  /**
+   * A lightweight identifier for a local video file. Browsers don't expose
+   * the file's full path, so name + size + last-modified time is the best
+   * available fingerprint. Two different files could collide in theory
+   * (same name, byte size and timestamp), and copying a file can change its
+   * last-modified time, which makes it look like a new video.
+   */
+  function getVideoId(file) {
+    return `${file.name}|${file.size}|${file.lastModified}`;
+  }
+
+  /** The shape used both for localStorage and for exported JSON files. */
+  function buildReview(video, tags) {
+    return {
+      version: REVIEW_VERSION,
+      video: {
+        name: video.name,
+        size: video.size,
+        lastModified: video.lastModified,
+        duration: Number.isFinite(video.duration) ? video.duration : null,
+      },
+      tags,
+    };
+  }
+
+  /**
+   * Check one tag from an untrusted source (localStorage or an imported
+   * file) and return a clean copy, or null if it can't be used. Only known
+   * fields are copied, so unexpected extra properties are dropped.
+   */
+  function sanitizeTag(raw) {
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    if (typeof raw.timestamp !== "number" || !Number.isFinite(raw.timestamp) || raw.timestamp < 0) {
+      return null;
+    }
+    const category =
+      typeof raw.category === "string" && raw.category.trim() !== ""
+        ? raw.category.trim().slice(0, MAX_CATEGORY_LENGTH)
+        : "Other";
+    const hasValidDate = typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt));
+    const hasValidId = typeof raw.id === "string" && raw.id.length > 0 && raw.id.length <= 100;
+    return {
+      id: hasValidId ? raw.id : generateId(),
+      timestamp: raw.timestamp,
+      category,
+      evaluation: EVALUATIONS.includes(raw.evaluation) ? raw.evaluation : "Neutral",
+      note: typeof raw.note === "string" ? raw.note.slice(0, MAX_NOTE_LENGTH) : "",
+      createdAt: hasValidDate ? raw.createdAt : new Date().toISOString(),
+    };
+  }
+
+  /** Clean a list of tags, skipping invalid ones and repeated ids. */
+  function sanitizeTags(rawTags) {
+    const tags = [];
+    const seenIds = new Set();
+    let skipped = 0;
+    for (const raw of rawTags) {
+      const tag = sanitizeTag(raw);
+      if (!tag || seenIds.has(tag.id)) {
+        skipped += 1;
+        continue;
+      }
+      seenIds.add(tag.id);
+      tags.push(tag);
+    }
+    return { tags: sortTags(tags), skipped };
+  }
+
   return {
     CATEGORIES,
     EVALUATIONS,
+    REVIEW_VERSION,
     getCategoryColor,
     formatTime,
     clampTime,
@@ -167,5 +244,9 @@ const VodCore = (function () {
     findNextTag,
     findCurrentTag,
     filterTags,
+    getVideoId,
+    buildReview,
+    sanitizeTag,
+    sanitizeTags,
   };
 })();

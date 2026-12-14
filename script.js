@@ -7,9 +7,10 @@
      3. Playback
      4. Tag editor
      5. Tag management
-     6. Rendering
-     7. Keyboard shortcuts
-     8. Event listeners
+     6. Persistence (localStorage)
+     7. Rendering
+     8. Keyboard shortcuts
+     9. Event listeners
    ========================================================================== */
 
 "use strict";
@@ -26,7 +27,13 @@ const {
   findNextTag,
   findCurrentTag,
   filterTags,
+  getVideoId,
+  buildReview,
+  sanitizeTags,
 } = VodCore;
+
+const SESSION_KEY_PREFIX = "vod-tagger:session:";
+const SETTINGS_KEY = "vod-tagger:settings";
 
 /* ---------- 1. DOM references and application state ---------- */
 
@@ -38,6 +45,9 @@ const dom = {
   loading: document.getElementById("loading"),
   dragOverlay: document.getElementById("drag-overlay"),
   fileName: document.getElementById("file-name"),
+  saveStatus: document.getElementById("save-status"),
+  recentReviews: document.getElementById("recent-reviews"),
+  recentList: document.getElementById("recent-list"),
   changeVideoBtn: document.getElementById("change-video-btn"),
   banner: document.getElementById("banner"),
   bannerText: document.getElementById("banner-text"),
@@ -82,7 +92,10 @@ const dom = {
 // this object; they never store their own copies of the data.
 const state = {
   video: null,            // { name, size, lastModified, duration } of the loaded file
-  objectUrl: null,        // temporary blob: URL for the current file (never saved)
+  videoId: null,          // key for this video's saved session (see getVideoId)
+  storageAvailable: true, // false if the browser blocks localStorage
+  saveError: null,        // message from the last failed save, if any
+  objectUrl: null,       // temporary blob: URL for the current file (never saved)
   isVideoReady: false,    // true once metadata has loaded and the video can be played
   isFixingDuration: false,
   tags: [],               // always kept sorted by timestamp
@@ -93,6 +106,7 @@ const state = {
   currentTagId: null,     // tag highlighted during playback
   settings: {
     leadIn: 0,            // seconds to start before a tag when jumping to it
+    speed: 1,
     lastCategory: "Other",
     lastEvaluation: "Neutral",
   },
@@ -128,9 +142,13 @@ function loadVideo(file) {
     lastModified: file.lastModified,
     duration: null,
   };
+  state.videoId = getVideoId(file);
   state.isVideoReady = false;
-  state.tags = [];
   state.lastJump = null;
+  state.lastDeleted = null;
+  // Replace (never merge) the tag list, so tags from different videos can't mix.
+  state.tags = loadSession(state.videoId);
+  state.saveError = null;
 
   dom.dropZone.hidden = true;
   dom.loading.hidden = false;
@@ -140,6 +158,10 @@ function loadVideo(file) {
   renderVideoInfo();
   renderPlaybackState();
   renderTags();
+  renderSaveStatus();
+  if (state.tags.length > 0) {
+    showToast(`Restored ${state.tags.length} saved ${state.tags.length === 1 ? "tag" : "tags"} for this video.`);
+  }
 }
 
 function releaseObjectUrl() {
@@ -153,6 +175,7 @@ function releaseObjectUrl() {
 function unloadVideo() {
   closeEditor({ restorePlayback: false });
   state.video = null;
+  state.videoId = null;
   state.isVideoReady = false;
   state.isFixingDuration = false;
   state.tags = [];
@@ -166,6 +189,8 @@ function unloadVideo() {
   renderVideoInfo();
   renderPlaybackState();
   renderTags();
+  renderSaveStatus();
+  renderRecentReviews();
 }
 
 function handleLoadedMetadata() {
@@ -194,6 +219,10 @@ function markVideoReady() {
   }
   state.video.duration = player.duration;
   state.isVideoReady = true;
+  // Store the duration alongside saved tags (used by exports).
+  if (state.tags.length > 0) {
+    saveSession();
+  }
   dom.loading.hidden = true;
   renderVideoInfo();
   renderPlaybackState();
@@ -339,6 +368,7 @@ function saveEditor() {
   // Remember the choices so the next quick tag starts with them.
   state.settings.lastCategory = values.category;
   state.settings.lastEvaluation = values.evaluation;
+  saveSettings();
 
   if (editor.mode === "create") {
     addTag(createTag({ timestamp: editor.timestamp, ...values }));
@@ -417,6 +447,7 @@ function createChip(name, value, color) {
  */
 function setTags(newTags) {
   state.tags = sortTags(newTags);
+  saveSession();
   renderTags();
 }
 
@@ -506,7 +537,165 @@ function jumpToAdjacentTag(direction) {
   }
 }
 
-/* ---------- 6. Rendering ---------- */
+/* ---------- 6. Persistence (localStorage) ---------- */
+
+/**
+ * Some browsers (or privacy settings) block localStorage entirely, and
+ * even reading the property can throw. Test once at startup.
+ */
+function checkStorageAvailable() {
+  try {
+    const testKey = "vod-tagger:test";
+    localStorage.setItem(testKey, "1");
+    localStorage.removeItem(testKey);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+/** Save the current video's tags. Only metadata and tags are stored, never the video. */
+function saveSession() {
+  if (!state.videoId || !state.storageAvailable) {
+    renderSaveStatus();
+    return;
+  }
+  const key = SESSION_KEY_PREFIX + state.videoId;
+  try {
+    if (state.tags.length === 0) {
+      localStorage.removeItem(key); // nothing to keep; don't leave empty sessions around
+    } else {
+      const session = { ...buildReview(state.video, state.tags), updatedAt: new Date().toISOString() };
+      localStorage.setItem(key, JSON.stringify(session));
+    }
+    state.saveError = null;
+  } catch (error) {
+    // Most likely QuotaExceededError (storage full). The app keeps working;
+    // the tags just live in memory until they're exported.
+    state.saveError = error.name === "QuotaExceededError" ? "Browser storage is full." : error.message;
+  }
+  renderSaveStatus();
+}
+
+/** Read the saved tags for a video. Bad data is reported, never allowed to crash the app. */
+function loadSession(videoId) {
+  if (!state.storageAvailable) {
+    return [];
+  }
+  const key = SESSION_KEY_PREFIX + videoId;
+  let raw = null;
+  try {
+    raw = localStorage.getItem(key);
+    if (raw === null) {
+      return [];
+    }
+    const session = JSON.parse(raw);
+    if (!session || !Array.isArray(session.tags)) {
+      throw new Error("missing tag list");
+    }
+    const { tags, skipped } = sanitizeTags(session.tags);
+    if (skipped > 0) {
+      showBanner(`${skipped} saved ${skipped === 1 ? "tag was" : "tags were"} damaged and couldn't be restored.`, "warning");
+    }
+    return tags;
+  } catch (error) {
+    // Keep a copy of the unreadable data before it gets overwritten by new saves.
+    try {
+      localStorage.setItem(`${key}:backup`, raw);
+    } catch (backupError) {
+      // Nothing more we can do; continue with an empty review.
+    }
+    showBanner("Saved tags for this video couldn't be read, so this review starts empty. A backup copy was kept in browser storage.", "warning");
+    return [];
+  }
+}
+
+/** List saved sessions so the empty screen can remind the user what to reopen. */
+function listSavedSessions() {
+  if (!state.storageAvailable) {
+    return [];
+  }
+  const sessions = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key.startsWith(SESSION_KEY_PREFIX) || key.endsWith(":backup")) {
+      continue;
+    }
+    try {
+      const session = JSON.parse(localStorage.getItem(key));
+      sessions.push({
+        name: String(session.video.name),
+        tagCount: session.tags.length,
+        updatedAt: session.updatedAt || "",
+      });
+    } catch (error) {
+      // Skip unreadable entries here; loadSession() reports them when opened.
+    }
+  }
+  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function saveSettings() {
+  if (!state.storageAvailable) {
+    return;
+  }
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+  } catch (error) {
+    // Settings are a convenience; losing them is not worth interrupting the user.
+  }
+}
+
+function loadSettings() {
+  if (!state.storageAvailable) {
+    return;
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+    // Copy each setting only if it has a sensible value.
+    if ([0, 3, 5].includes(saved.leadIn)) state.settings.leadIn = saved.leadIn;
+    if ([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(saved.speed)) state.settings.speed = saved.speed;
+    if (typeof saved.lastCategory === "string") state.settings.lastCategory = saved.lastCategory;
+    if (EVALUATIONS.includes(saved.lastEvaluation)) state.settings.lastEvaluation = saved.lastEvaluation;
+  } catch (error) {
+    // Malformed settings: keep the defaults.
+  }
+}
+
+/* ---------- 7. Rendering ---------- */
+
+function renderSaveStatus() {
+  const status = dom.saveStatus;
+  status.hidden = state.video === null;
+  status.classList.remove("is-error");
+  status.title = "";
+
+  if (!state.storageAvailable) {
+    status.textContent = "Not saving";
+    status.title = "This browser is blocking local storage. Export your review to keep it.";
+    status.classList.add("is-error");
+  } else if (state.saveError) {
+    status.textContent = "Not saved";
+    status.title = `${state.saveError} Export your review to keep it.`;
+    status.classList.add("is-error");
+  } else {
+    status.textContent = "Saved in browser";
+    status.title = "Tags are saved automatically in this browser's local storage.";
+  }
+}
+
+function renderRecentReviews() {
+  const sessions = listSavedSessions().slice(0, 5);
+  dom.recentReviews.hidden = sessions.length === 0;
+  dom.recentList.replaceChildren(
+    ...sessions.map((session) => {
+      const item = document.createElement("li");
+      const count = `${session.tagCount} ${session.tagCount === 1 ? "tag" : "tags"}`;
+      item.append(createTextElement("span", "recent-name", session.name), createTextElement("span", "", count));
+      return item;
+    })
+  );
+}
 
 function renderVideoInfo() {
   if (state.video) {
@@ -716,7 +905,7 @@ function hideToast() {
   dom.toastAction.onclick = null;
 }
 
-/* ---------- 7. Keyboard shortcuts ---------- */
+/* ---------- 8. Keyboard shortcuts ---------- */
 
 /** True when the key press is meant for a text field, not for the app. */
 function isTypingTarget(element) {
@@ -823,7 +1012,7 @@ function handleEditorKeydown(event) {
   }
 }
 
-/* ---------- 8. Event listeners ---------- */
+/* ---------- 9. Event listeners ---------- */
 
 function setupFileInput() {
   dom.picker.addEventListener("change", () => {
@@ -888,7 +1077,11 @@ function setupPlayer() {
   player.addEventListener("volumechange", renderMuteState);
   dom.muteBtn.addEventListener("click", toggleMute);
   dom.fullscreenBtn.addEventListener("click", toggleFullscreen);
-  dom.speedSelect.addEventListener("change", () => setPlaybackSpeed(Number(dom.speedSelect.value)));
+  dom.speedSelect.addEventListener("change", () => {
+    state.settings.speed = Number(dom.speedSelect.value);
+    setPlaybackSpeed(state.settings.speed);
+    saveSettings();
+  });
 
   dom.helpBtn.addEventListener("click", openHelp);
   dom.helpClose.addEventListener("click", () => dom.helpDialog.close());
@@ -907,6 +1100,7 @@ function setupTagging() {
 
   dom.leadInSelect.addEventListener("change", () => {
     state.settings.leadIn = Number(dom.leadInSelect.value);
+    saveSettings();
   });
 }
 
@@ -957,7 +1151,20 @@ function setupFilters() {
   });
 }
 
+/** Show saved settings in the controls. */
+function applySettings() {
+  dom.leadInSelect.value = String(state.settings.leadIn);
+  dom.speedSelect.value = String(state.settings.speed);
+  setPlaybackSpeed(state.settings.speed);
+}
+
 function init() {
+  state.storageAvailable = checkStorageAvailable();
+  if (!state.storageAvailable) {
+    showBanner("This browser is blocking local storage, so tags won't be kept after you close the tab. Use Export to save your review.", "warning");
+  }
+  loadSettings();
+  applySettings();
   buildEditorOptions();
   buildFilterOptions();
   setupFileInput();
@@ -969,6 +1176,7 @@ function init() {
   renderVideoInfo();
   renderPlaybackState();
   renderTags();
+  renderRecentReviews();
 }
 
 init();
