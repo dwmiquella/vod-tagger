@@ -16,7 +16,7 @@ Load a recording of your game, press **T** whenever something happens, pick a ca
 
 When I review my own ranked games, I usually end up with notes like "died to gank around 14 min?" in a separate document. Going back to that moment means scrubbing through the recording to find it again, and the notes never stay connected to the video.
 
-VOD Tagger keeps the note and the moment together. It is built around the way I review League of Legends games (vision, objectives, teamfights and so on), but the categories are just data, so the same tool works for other games.
+VOD Tagger keeps the note and the moment together. It is built around the way I review League of Legends games (vision, objectives, teamfights and so on), but the categories are just data, so the same tool should work for other games.
 
 ## Features
 
@@ -208,4 +208,4 @@ These were checked in Chromium using short synthetic WebM clips recorded in the 
 
 ## AI assistance
 
-This project was built with an AI coding assistant (Claude Code). I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the initial code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. Changes I make from here on are my own.
+This project was built with an AI coding assistant (Opus 5.5). I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the initial code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code. Changes I make from here on are my own.
