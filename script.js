@@ -28,6 +28,8 @@ const {
   findNextTag,
   findCurrentTag,
   filterTags,
+  getMarkerPosition,
+  groupMarkers,
   getVideoId,
   buildReview,
   sanitizeTags,
@@ -103,6 +105,12 @@ const dom = {
   toast: document.getElementById("toast"),
   toastText: document.getElementById("toast-text"),
   toastAction: document.getElementById("toast-action"),
+  timeline: document.getElementById("timeline"),
+  timelineTrack: document.getElementById("timeline-track"),
+  timelineProgress: document.getElementById("timeline-progress"),
+  timelinePlayhead: document.getElementById("timeline-playhead"),
+  timelineMarkers: document.getElementById("timeline-markers"),
+  timelineTooltip: document.getElementById("timeline-tooltip"),
 };
 
 // All data the app works with lives here. Rendering functions read from
@@ -244,6 +252,7 @@ function markVideoReady() {
   dom.loading.hidden = true;
   renderVideoInfo();
   renderPlaybackState();
+  renderTimeline();
 }
 
 function handleVideoError() {
@@ -902,6 +911,7 @@ function renderTags() {
   renderEmptyState(visibleTags.length, total);
   state.currentTagId = null;
   renderCurrentTag();
+  renderTimeline();
 }
 
 function renderEmptyState(visibleCount, total) {
@@ -1010,6 +1020,88 @@ function renderCurrentTag() {
       item.scrollIntoView({ block: "nearest" });
     }
   }
+}
+
+/**
+ * Draw tag markers on the timeline. Markers use all tags, not just the
+ * filtered ones, so the timeline always shows the whole review.
+ */
+function renderTimeline() {
+  const ready = hasPlayableVideo();
+  dom.timeline.hidden = !ready;
+  hideTimelineTooltip();
+  if (!ready) {
+    dom.timelineMarkers.replaceChildren();
+    return;
+  }
+
+  const trackWidth = dom.timelineTrack.clientWidth;
+  const groups = groupMarkers(state.tags, player.duration, trackWidth);
+  dom.timelineMarkers.replaceChildren(...groups.map(createMarkerElement));
+  renderTimelineProgress();
+}
+
+function createMarkerElement(group) {
+  const marker = document.createElement("button");
+  marker.type = "button";
+  marker.className = "timeline-marker";
+  marker.style.left = `${group.position}%`;
+  // Keep the tags on the element so the tooltip and click handler can read them.
+  marker.tagGroup = group.tags;
+
+  const first = group.tags[0];
+  if (group.tags.length === 1) {
+    marker.style.setProperty("--marker-color", getCategoryColor(first.category));
+    marker.setAttribute("aria-label", `Jump to tag at ${formatTime(first.timestamp)}, ${first.category}`);
+  } else {
+    marker.classList.add("is-group");
+    marker.textContent = String(group.tags.length);
+    marker.setAttribute("aria-label", `${group.tags.length} tags near ${formatTime(first.timestamp)}. Jump to the first.`);
+  }
+  return marker;
+}
+
+function renderTimelineProgress() {
+  if (!hasPlayableVideo()) {
+    return;
+  }
+  const percent = `${getMarkerPosition(player.currentTime, player.duration)}%`;
+  dom.timelineProgress.style.width = percent;
+  dom.timelinePlayhead.style.left = percent;
+}
+
+/** Tooltip content is built with textContent, like the tag list. */
+function showTimelineTooltip(marker) {
+  const tags = marker.tagGroup;
+  const maxRows = 3;
+  const rows = tags.slice(0, maxRows).map((tag) => {
+    const row = createTextElement("div", "tooltip-row", "");
+    const head = createTextElement("span", "tooltip-head", ` · ${tag.category} · ${tag.evaluation}`);
+    head.prepend(createTextElement("span", "mono", formatTime(tag.timestamp)));
+    row.append(head);
+    if (tag.note) {
+      const preview = tag.note.length > 90 ? `${tag.note.slice(0, 90)}…` : tag.note;
+      row.append(createTextElement("span", "tooltip-note", preview));
+    }
+    return row;
+  });
+  if (tags.length > maxRows) {
+    rows.push(createTextElement("div", "tooltip-row tooltip-head", `+${tags.length - maxRows} more`));
+  }
+  dom.timelineTooltip.replaceChildren(...rows);
+  dom.timelineTooltip.hidden = false;
+
+  // Centre the tooltip over the marker, but keep it inside the timeline.
+  const timelineRect = dom.timeline.getBoundingClientRect();
+  const markerRect = marker.getBoundingClientRect();
+  const tooltipWidth = dom.timelineTooltip.offsetWidth;
+  const center = markerRect.left + markerRect.width / 2 - timelineRect.left;
+  const left = Math.min(Math.max(center - tooltipWidth / 2, 0), timelineRect.width - tooltipWidth);
+  dom.timelineTooltip.style.left = `${left}px`;
+}
+
+function hideTimelineTooltip() {
+  dom.timelineTooltip.hidden = true;
 }
 
 function hasActiveFilters() {
@@ -1208,14 +1300,14 @@ function setupPlayer() {
   player.addEventListener("error", handleVideoError);
   player.addEventListener("play", renderPlaybackState);
   player.addEventListener("pause", renderPlaybackState);
-  player.addEventListener("timeupdate", () => {
+  // timeupdate fires a few times per second during playback.
+  const renderPosition = () => {
     renderCurrentTime();
     renderCurrentTag();
-  });
-  player.addEventListener("seeked", () => {
-    renderCurrentTime();
-    renderCurrentTag();
-  });
+    renderTimelineProgress();
+  };
+  player.addEventListener("timeupdate", renderPosition);
+  player.addEventListener("seeked", renderPosition);
 
   dom.playBtn.addEventListener("click", togglePlayback);
   dom.backBtn.addEventListener("click", () => skipBy(-5));
@@ -1233,6 +1325,36 @@ function setupPlayer() {
 
   dom.helpBtn.addEventListener("click", openHelp);
   dom.helpClose.addEventListener("click", () => dom.helpDialog.close());
+}
+
+function setupTimeline() {
+  dom.timelineTrack.addEventListener("click", (event) => {
+    if (!hasPlayableVideo()) {
+      return;
+    }
+    const marker = event.target.closest(".timeline-marker");
+    if (marker) {
+      seekToTag(marker.tagGroup[0]);
+      return;
+    }
+    // Clicking the bar itself seeks to that point.
+    const rect = dom.timelineTrack.getBoundingClientRect();
+    const fraction = (event.clientX - rect.left) / rect.width;
+    player.currentTime = clampTime(fraction * player.duration, player.duration);
+  });
+
+  // Tooltips on hover and on keyboard focus.
+  for (const type of ["mouseover", "focusin"]) {
+    dom.timelineMarkers.addEventListener(type, (event) => {
+      const marker = event.target.closest(".timeline-marker");
+      if (marker) showTimelineTooltip(marker);
+    });
+  }
+  dom.timelineMarkers.addEventListener("mouseout", hideTimelineTooltip);
+  dom.timelineMarkers.addEventListener("focusout", hideTimelineTooltip);
+
+  // Marker grouping depends on the pixel width, so regroup on resize.
+  new ResizeObserver(() => renderTimeline()).observe(dom.timelineTrack);
 }
 
 function setupTagging() {
@@ -1359,6 +1481,7 @@ function init() {
   setupTagList();
   setupFilters();
   setupImportExport();
+  setupTimeline();
   renderVideoInfo();
   renderPlaybackState();
   renderTags();

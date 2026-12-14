@@ -154,6 +154,37 @@ const VodCore = (function () {
     });
   }
 
+  /* ---------- Timeline ---------- */
+
+  /** Marker position as a percentage of the timeline width. */
+  function getMarkerPosition(timestamp, duration) {
+    if (!Number.isFinite(duration) || duration <= 0) {
+      return 0;
+    }
+    return Math.min(Math.max((timestamp / duration) * 100, 0), 100);
+  }
+
+  /**
+   * Tags that are only a few pixels apart would draw on top of each other,
+   * so group them into one marker. Depends on the timeline's pixel width,
+   * which is why the timeline is re-grouped when the window resizes.
+   * Returns [{ position, tags }] with position in percent.
+   */
+  function groupMarkers(sortedTags, duration, trackWidthPx, minGapPx = 10) {
+    const groups = [];
+    for (const tag of sortedTags) {
+      const position = getMarkerPosition(tag.timestamp, duration);
+      const px = (position / 100) * trackWidthPx;
+      const lastGroup = groups[groups.length - 1];
+      if (lastGroup && px - lastGroup.px < minGapPx) {
+        lastGroup.tags.push(tag);
+      } else {
+        groups.push({ position, px, tags: [tag] });
+      }
+    }
+    return groups.map(({ position, tags }) => ({ position, tags }));
+  }
+
   /* ---------- Sessions and validation ---------- */
 
   const REVIEW_VERSION = 1;
@@ -408,6 +439,8 @@ const VodCore = (function () {
     findNextTag,
     findCurrentTag,
     filterTags,
+    getMarkerPosition,
+    groupMarkers,
     getVideoId,
     buildReview,
     sanitizeTag,

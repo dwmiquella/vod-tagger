@@ -475,6 +475,128 @@ kbd {
   pointer-events: none;
 }
 
+/* ---------- Timeline ---------- */
+
+.timeline {
+  position: relative;
+  padding: 0 8px;
+}
+
+.timeline-track {
+  position: relative;
+  height: 26px;
+  cursor: pointer;
+}
+
+/* The thin bar is drawn with a pseudo-element so the clickable area stays tall. */
+.timeline-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 11px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--panel-hover);
+}
+
+.timeline-progress {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  height: 4px;
+  width: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.timeline-playhead {
+  position: absolute;
+  top: 5px;
+  width: 2px;
+  height: 16px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.timeline-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.timeline-marker {
+  position: absolute;
+  top: 4px;
+  width: 8px;
+  height: 18px;
+  margin-left: -4px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  border-radius: 2px;
+  background: var(--marker-color, var(--text-muted));
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform var(--transition);
+}
+
+.timeline-marker:hover,
+.timeline-marker:focus-visible {
+  transform: scaleY(1.2);
+}
+
+.timeline-marker.is-group {
+  width: 16px;
+  margin-left: -8px;
+  background: var(--panel-raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
+.timeline-tooltip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  max-width: 280px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--panel-raised);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.tooltip-row + .tooltip-row {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+
+.tooltip-head {
+  display: block;
+  color: var(--text-muted);
+}
+
+.tooltip-head .mono {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tooltip-note {
+  display: block;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Playback controls ---------- */
 
 .controls {

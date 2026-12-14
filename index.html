@@ -108,6 +108,15 @@
         <div id="drag-overlay" class="drag-overlay" hidden>Drop to load video</div>
       </div>
 
+      <div id="timeline" class="timeline" hidden>
+        <div id="timeline-track" class="timeline-track" title="Click to seek">
+          <div id="timeline-progress" class="timeline-progress"></div>
+          <div id="timeline-playhead" class="timeline-playhead"></div>
+          <div id="timeline-markers" class="timeline-markers" role="group" aria-label="Tag markers"></div>
+        </div>
+        <div id="timeline-tooltip" class="timeline-tooltip" role="tooltip" hidden></div>
+      </div>
+
       <div class="controls" aria-label="Playback controls">
         <button type="button" id="back-btn" class="btn btn-icon" aria-label="Rewind 5 seconds" title="Rewind 5s" disabled>
           <svg class="icon"><use href="#i-back"/></svg>
