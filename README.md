@@ -6,6 +6,10 @@ Load a recording of your game, press **T** whenever something happens, pick a ca
 
 ![VOD Tagger reviewing a sample recording](assets/screenshots/review.png)
 
+| Tagging a moment | Review summary |
+|---|---|
+| ![The tag editor open over the paused video](assets/screenshots/tag-editor.png) | ![Review summary with category and interval bars](assets/screenshots/summary.png) |
+
 *The footage in the screenshots is synthetic, generated in the browser for this demo. It is not real gameplay.*
 
 ## Why I built this
