@@ -230,10 +230,174 @@ const VodCore = (function () {
     return { tags: sortTags(tags), skipped };
   }
 
+  /* ---------- Import ---------- */
+
+  const MAX_IMPORT_TAGS = 10000;
+
+  /**
+   * Validate parsed JSON from an imported review file.
+   * Returns { ok: true, video, tags, skipped } or { ok: false, error }.
+   */
+  function validateReview(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data) || !("version" in data)) {
+      return { ok: false, error: "The file isn't a VOD Tagger review." };
+    }
+    if (data.version !== REVIEW_VERSION) {
+      return { ok: false, error: `Unsupported review version: ${String(data.version)}.` };
+    }
+    if (!Array.isArray(data.tags)) {
+      return { ok: false, error: "The file has no list of tags." };
+    }
+    if (data.tags.length > MAX_IMPORT_TAGS) {
+      return { ok: false, error: `The file has more than ${MAX_IMPORT_TAGS} tags.` };
+    }
+
+    let video = null;
+    const v = data.video;
+    if (v && typeof v === "object" && typeof v.name === "string") {
+      video = {
+        name: v.name,
+        size: typeof v.size === "number" ? v.size : null,
+        lastModified: typeof v.lastModified === "number" ? v.lastModified : null,
+        duration: typeof v.duration === "number" ? v.duration : null,
+      };
+    }
+
+    const { tags, skipped } = sanitizeTags(data.tags);
+    return { ok: true, video, tags, skipped };
+  }
+
+  /** True when the review's video metadata matches the loaded video. */
+  function videoMatches(reviewVideo, loadedVideo) {
+    if (!reviewVideo || !loadedVideo) {
+      return false;
+    }
+    return (
+      reviewVideo.name === loadedVideo.name &&
+      reviewVideo.size === loadedVideo.size &&
+      reviewVideo.lastModified === loadedVideo.lastModified
+    );
+  }
+
+  /**
+   * Two tags count as the same if they share an id, or if they mark the same
+   * moment with the same category, evaluation and note. This stops the same
+   * file from being imported twice and doubling every tag.
+   */
+  function isDuplicateTag(a, b) {
+    if (a.id === b.id) {
+      return true;
+    }
+    return (
+      Math.abs(a.timestamp - b.timestamp) < 0.01 &&
+      a.category === b.category &&
+      a.evaluation === b.evaluation &&
+      a.note.trim() === b.note.trim()
+    );
+  }
+
+  /** Add incoming tags that aren't already present. */
+  function mergeTags(existingTags, incomingTags) {
+    const merged = [...existingTags];
+    let added = 0;
+    let duplicates = 0;
+    for (const tag of incomingTags) {
+      if (merged.some((existing) => isDuplicateTag(existing, tag))) {
+        duplicates += 1;
+      } else {
+        merged.push(tag);
+        added += 1;
+      }
+    }
+    return { tags: sortTags(merged), added, duplicates };
+  }
+
+  /* ---------- Summary and export ---------- */
+
+  function summarizeTags(tags) {
+    const byCategory = {};
+    for (const tag of tags) {
+      byCategory[tag.category] = (byCategory[tag.category] || 0) + 1;
+    }
+    let mostFrequentCategory = null;
+    for (const [name, count] of Object.entries(byCategory)) {
+      if (mostFrequentCategory === null || count > byCategory[mostFrequentCategory]) {
+        mostFrequentCategory = name;
+      }
+    }
+    return {
+      total: tags.length,
+      mistakes: tags.filter((t) => t.evaluation === "Mistake").length,
+      goodPlays: tags.filter((t) => t.evaluation === "Good Play").length,
+      neutral: tags.filter((t) => t.evaluation === "Neutral").length,
+      byCategory,
+      mostFrequentCategory,
+    };
+  }
+
+  function toMarkdown(review) {
+    const summary = summarizeTags(review.tags);
+    const lines = [
+      `# VOD Review — ${review.video.name}`,
+      "",
+      `- Total Tags: ${summary.total}`,
+      `- Mistakes: ${summary.mistakes}`,
+      `- Good Plays: ${summary.goodPlays}`,
+      `- Neutral: ${summary.neutral}`,
+    ];
+    for (const tag of review.tags) {
+      lines.push("", `## ${formatTime(tag.timestamp)} — ${tag.category} [${tag.evaluation}]`, "");
+      lines.push(tag.note.trim() !== "" ? tag.note.trim() : "_No note._");
+    }
+    return lines.join("\n") + "\n";
+  }
+
+  /**
+   * Quote a CSV field when needed. Text starting with = + - or @ is prefixed
+   * with ' so spreadsheet apps don't run it as a formula (CSV injection).
+   */
+  function escapeCsvField(value) {
+    let text = String(value);
+    if (/^[=+\-@\t\r]/.test(text)) {
+      text = `'${text}`;
+    }
+    if (/[",\n\r]/.test(text)) {
+      text = `"${text.replace(/"/g, '""')}"`;
+    }
+    return text;
+  }
+
+  function toCsv(review) {
+    const header = ["time", "seconds", "category", "evaluation", "note", "created_at"];
+    const rows = review.tags.map((tag) => [
+      escapeCsvField(formatTime(tag.timestamp)),
+      tag.timestamp.toFixed(3),
+      escapeCsvField(tag.category),
+      escapeCsvField(tag.evaluation),
+      escapeCsvField(tag.note),
+      escapeCsvField(tag.createdAt),
+    ]);
+    return [header, ...rows].map((row) => row.join(",")).join("\r\n") + "\r\n";
+  }
+
+  /** "ranked game.mp4" -> "ranked_game-review.json" */
+  function getExportFileName(videoName, extension) {
+    const base = videoName.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 80) || "vod";
+    return `${base}-review.${extension}`;
+  }
+
   return {
     CATEGORIES,
     EVALUATIONS,
     REVIEW_VERSION,
+    validateReview,
+    videoMatches,
+    mergeTags,
+    summarizeTags,
+    toMarkdown,
+    toCsv,
+    escapeCsvField,
+    getExportFileName,
     getCategoryColor,
     formatTime,
     clampTime,

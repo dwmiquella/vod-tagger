@@ -39,6 +39,16 @@
     <span id="save-status" class="save-status" role="status" hidden></span>
     <div class="header-actions">
       <button type="button" id="change-video-btn" class="btn btn-ghost" hidden>Change video</button>
+      <button type="button" id="import-btn" class="btn btn-ghost" disabled>Import</button>
+      <input type="file" id="import-input" class="visually-hidden" accept=".json,application/json" tabindex="-1" aria-hidden="true">
+      <div class="menu">
+        <button type="button" id="export-btn" class="btn" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu" disabled>Export</button>
+        <div id="export-menu" class="menu-list" hidden>
+          <button type="button" class="menu-item" data-format="json">Review (.json)<span>Re-import later</span></button>
+          <button type="button" class="menu-item" data-format="md">Notes (.md)<span>Readable, for sharing</span></button>
+          <button type="button" class="menu-item" data-format="csv">Spreadsheet (.csv)</button>
+        </div>
+      </div>
       <button type="button" id="help-btn" class="btn btn-ghost" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
         <svg class="icon"><use href="#i-keyboard"/></svg>
         <kbd>?</kbd>
@@ -204,7 +214,22 @@
     <p class="dialog-note">Shortcuts are ignored while you type in a text field.</p>
   </dialog>
 
-  <div id="toast"class="toast" role="status" aria-live="polite" hidden>
+  <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
+    <div class="dialog-head">
+      <h2 id="import-title" class="dialog-title">Import review</h2>
+    </div>
+    <div class="dialog-body">
+      <p id="import-summary"></p>
+      <p id="import-warning" class="dialog-warning" hidden></p>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="import-cancel" class="btn btn-ghost">Cancel</button>
+      <button type="button" id="import-replace" class="btn">Replace current tags</button>
+      <button type="button" id="import-merge" class="btn btn-primary">Merge</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
     <span id="toast-text"></span>
     <button type="button" id="toast-action" class="btn btn-small" hidden></button>
   </div>

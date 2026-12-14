@@ -8,9 +8,10 @@
      4. Tag editor
      5. Tag management
      6. Persistence (localStorage)
-     7. Rendering
-     8. Keyboard shortcuts
-     9. Event listeners
+     7. Import and export
+     8. Rendering
+     9. Keyboard shortcuts
+    10. Event listeners
    ========================================================================== */
 
 "use strict";
@@ -30,6 +31,12 @@ const {
   getVideoId,
   buildReview,
   sanitizeTags,
+  validateReview,
+  videoMatches,
+  mergeTags,
+  toMarkdown,
+  toCsv,
+  getExportFileName,
 } = VodCore;
 
 const SESSION_KEY_PREFIX = "vod-tagger:session:";
@@ -66,6 +73,16 @@ const dom = {
   helpBtn: document.getElementById("help-btn"),
   helpDialog: document.getElementById("help-dialog"),
   helpClose: document.getElementById("help-close"),
+  importBtn: document.getElementById("import-btn"),
+  importInput: document.getElementById("import-input"),
+  exportBtn: document.getElementById("export-btn"),
+  exportMenu: document.getElementById("export-menu"),
+  importDialog: document.getElementById("import-dialog"),
+  importSummary: document.getElementById("import-summary"),
+  importWarning: document.getElementById("import-warning"),
+  importCancel: document.getElementById("import-cancel"),
+  importReplace: document.getElementById("import-replace"),
+  importMerge: document.getElementById("import-merge"),
   leadInSelect: document.getElementById("lead-in-select"),
   editor: document.getElementById("tag-editor"),
   editorTitle: document.getElementById("editor-title"),
@@ -95,7 +112,7 @@ const state = {
   videoId: null,          // key for this video's saved session (see getVideoId)
   storageAvailable: true, // false if the browser blocks localStorage
   saveError: null,        // message from the last failed save, if any
-  objectUrl: null,       // temporary blob: URL for the current file (never saved)
+  objectUrl: null,        // temporary blob: URL for the current file (never saved)
   isVideoReady: false,    // true once metadata has loaded and the video can be played
   isFixingDuration: false,
   tags: [],               // always kept sorted by timestamp
@@ -103,6 +120,7 @@ const state = {
   editor: null,           // { mode, tagId, timestamp, wasPlaying, returnFocus } while the editor is open
   lastDeleted: null,      // the most recently deleted tag, kept briefly for Undo
   lastJump: null,         // { tagTime, seekTime } from the most recent jump to a tag
+  pendingImport: null,    // validated tags waiting for the user to choose merge or replace
   currentTagId: null,     // tag highlighted during playback
   settings: {
     leadIn: 0,            // seconds to start before a tag when jumping to it
@@ -662,7 +680,135 @@ function loadSettings() {
   }
 }
 
-/* ---------- 7. Rendering ---------- */
+/* ---------- 7. Import and export ---------- */
+
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+/** Create a file in memory and trigger a download. */
+function downloadFile(content, fileName, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Give the browser a moment to start the download before freeing the URL.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportReview(format) {
+  if (!state.video || state.tags.length === 0) {
+    return;
+  }
+  const review = { ...buildReview(state.video, state.tags), exportedAt: new Date().toISOString() };
+  const name = state.video.name;
+
+  if (format === "json") {
+    downloadFile(JSON.stringify(review, null, 2), getExportFileName(name, "json"), "application/json");
+  } else if (format === "md") {
+    downloadFile(toMarkdown(review), getExportFileName(name, "md"), "text/markdown");
+  } else if (format === "csv") {
+    // The BOM helps Excel recognise the file as UTF-8 (for accented names, etc.).
+    downloadFile("﻿" + toCsv(review), getExportFileName(name, "csv"), "text/csv");
+  }
+}
+
+/** Read, parse and validate a review file, then ask how to combine it. */
+async function importReview(file) {
+  if (!file) {
+    return;
+  }
+  if (!state.video) {
+    showBanner("Load the video this review belongs to first, then import its tags.", "warning");
+    return;
+  }
+  if (file.size > MAX_IMPORT_BYTES) {
+    showBanner(`"${file.name}" is too large to be a review file.`);
+    return;
+  }
+
+  let data;
+  try {
+    // JSON.parse only builds plain data; unlike eval() it can never run code.
+    data = JSON.parse(await file.text());
+  } catch (error) {
+    showBanner(`"${file.name}" isn't valid JSON, so nothing was imported.`);
+    return;
+  }
+
+  const result = validateReview(data);
+  if (!result.ok) {
+    showBanner(`Couldn't import "${file.name}": ${result.error}`);
+    return;
+  }
+  if (result.tags.length === 0) {
+    showBanner(`"${file.name}" doesn't contain any usable tags.`, "warning");
+    return;
+  }
+  hideBanner();
+  openImportDialog(result);
+}
+
+function openImportDialog(result) {
+  state.pendingImport = result;
+  const count = result.tags.length;
+  let summary = `This file has ${count} ${count === 1 ? "tag" : "tags"}`;
+  if (result.skipped > 0) {
+    summary += ` (${result.skipped} invalid ${result.skipped === 1 ? "entry was" : "entries were"} skipped)`;
+  }
+  summary += ".";
+  if (state.tags.length > 0) {
+    summary += ` This video already has ${state.tags.length}. Merge keeps both and skips duplicates.`;
+  }
+  dom.importSummary.textContent = summary;
+
+  const matches = videoMatches(result.video, state.video);
+  dom.importWarning.hidden = matches;
+  if (!matches) {
+    const reviewName = result.video ? `"${result.video.name}"` : "an unknown video";
+    dom.importWarning.textContent = `This review was made for ${reviewName}, which doesn't match the loaded video. Timestamps may not line up.`;
+  }
+
+  // With no existing tags, merge and replace do the same thing.
+  dom.importReplace.hidden = state.tags.length === 0;
+  dom.importMerge.textContent = state.tags.length === 0 ? "Import" : "Merge";
+  dom.importDialog.showModal();
+}
+
+function finishImport(mode) {
+  const pending = state.pendingImport;
+  state.pendingImport = null;
+  dom.importDialog.close();
+  if (!pending) {
+    return;
+  }
+
+  if (mode === "replace") {
+    setTags(pending.tags);
+    showToast(`Replaced with ${pending.tags.length} imported tags.`);
+    return;
+  }
+  const { tags, added, duplicates } = mergeTags(state.tags, pending.tags);
+  if (added === 0) {
+    showToast("Nothing new to import: every tag is already in this review.");
+    return;
+  }
+  setTags(tags);
+  const skippedText = duplicates > 0 ? ` (${duplicates} duplicates skipped)` : "";
+  showToast(`Imported ${added} ${added === 1 ? "tag" : "tags"}${skippedText}.`);
+}
+
+function toggleExportMenu(open) {
+  dom.exportMenu.hidden = !open;
+  dom.exportBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    dom.exportMenu.querySelector("button").focus();
+  }
+}
+
+/* ---------- 8. Rendering ---------- */
 
 function renderSaveStatus() {
   const status = dom.saveStatus;
@@ -750,6 +896,8 @@ function renderTags() {
   dom.tagCount.textContent =
     visibleTags.length === total ? `${total} ${noun}` : `${visibleTags.length} of ${total} ${noun}`;
   dom.clearTagsBtn.disabled = total === 0;
+  dom.exportBtn.disabled = total === 0;
+  dom.importBtn.disabled = state.video === null;
 
   renderEmptyState(visibleTags.length, total);
   state.currentTagId = null;
@@ -905,7 +1053,7 @@ function hideToast() {
   dom.toastAction.onclick = null;
 }
 
-/* ---------- 8. Keyboard shortcuts ---------- */
+/* ---------- 9. Keyboard shortcuts ---------- */
 
 /** True when the key press is meant for a text field, not for the app. */
 function isTypingTarget(element) {
@@ -936,8 +1084,8 @@ function handleGlobalKeydown(event) {
     }
     return;
   }
-  // The help dialog closes itself on Escape; ignore other keys while it's open.
-  if (dom.helpDialog.open || isTypingTarget(event.target)) {
+  // Dialogs close themselves on Escape; ignore other keys while one is open.
+  if (dom.helpDialog.open || dom.importDialog.open || isTypingTarget(event.target)) {
     return;
   }
 
@@ -1012,7 +1160,7 @@ function handleEditorKeydown(event) {
   }
 }
 
-/* ---------- 9. Event listeners ---------- */
+/* ---------- 10. Event listeners ---------- */
 
 function setupFileInput() {
   dom.picker.addEventListener("change", () => {
@@ -1158,6 +1306,43 @@ function applySettings() {
   setPlaybackSpeed(state.settings.speed);
 }
 
+function setupImportExport() {
+  dom.importBtn.addEventListener("click", () => dom.importInput.click());
+  dom.importInput.addEventListener("change", () => {
+    importReview(dom.importInput.files[0]);
+    dom.importInput.value = "";
+  });
+  dom.importMerge.addEventListener("click", () => finishImport("merge"));
+  dom.importReplace.addEventListener("click", () => finishImport("replace"));
+  dom.importCancel.addEventListener("click", () => dom.importDialog.close());
+  // Escape closes the dialog natively; clear the pending data either way.
+  dom.importDialog.addEventListener("close", () => {
+    state.pendingImport = null;
+  });
+
+  dom.exportBtn.addEventListener("click", () => toggleExportMenu(dom.exportMenu.hidden));
+  dom.exportMenu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-format]");
+    if (item) {
+      exportReview(item.dataset.format);
+      toggleExportMenu(false);
+    }
+  });
+  // Close the menu when clicking anywhere else or pressing Escape.
+  document.addEventListener("click", (event) => {
+    if (!dom.exportMenu.hidden && !event.target.closest(".menu")) {
+      toggleExportMenu(false);
+    }
+  });
+  dom.exportMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      toggleExportMenu(false);
+      dom.exportBtn.focus();
+    }
+  });
+}
+
 function init() {
   state.storageAvailable = checkStorageAvailable();
   if (!state.storageAvailable) {
@@ -1173,6 +1358,7 @@ function init() {
   setupTagging();
   setupTagList();
   setupFilters();
+  setupImportExport();
   renderVideoInfo();
   renderPlaybackState();
   renderTags();

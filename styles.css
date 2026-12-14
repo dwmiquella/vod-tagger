@@ -255,6 +255,49 @@ kbd {
   margin-left: auto;
 }
 
+/* ---------- Export menu ---------- */
+
+.menu {
+  position: relative;
+}
+
+.menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 210px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 30;
+}
+
+.menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.menu-item span {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--panel-hover);
+}
+
 /* ---------- Banner (errors and warnings) ---------- */
 
 .banner {
@@ -880,6 +923,14 @@ kbd {
 .dialog-body p {
   margin: 0 0 10px;
   color: var(--text-muted);
+}
+
+.dialog-body .dialog-warning {
+  padding: 8px 10px;
+  border: 1px solid rgba(226, 181, 83, 0.35);
+  border-radius: var(--radius-small);
+  background: rgba(226, 181, 83, 0.08);
+  color: #f0dcae;
 }
 
 .dialog-actions {
