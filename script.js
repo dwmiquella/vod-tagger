@@ -49,6 +49,13 @@ const dom = {
   currentTime: document.getElementById("current-time"),
   duration: document.getElementById("duration"),
   addTagBtn: document.getElementById("add-tag-btn"),
+  speedSelect: document.getElementById("speed-select"),
+  muteBtn: document.getElementById("mute-btn"),
+  muteIcon: document.getElementById("mute-icon"),
+  fullscreenBtn: document.getElementById("fullscreen-btn"),
+  helpBtn: document.getElementById("help-btn"),
+  helpDialog: document.getElementById("help-dialog"),
+  helpClose: document.getElementById("help-close"),
   leadInSelect: document.getElementById("lead-in-select"),
   editor: document.getElementById("tag-editor"),
   editorTitle: document.getElementById("editor-title"),
@@ -234,6 +241,33 @@ function skipBy(seconds) {
     return;
   }
   player.currentTime = clampTime(player.currentTime + seconds, player.duration);
+}
+
+function setPlaybackSpeed(rate) {
+  // defaultPlaybackRate carries the speed over when another video is loaded.
+  player.defaultPlaybackRate = rate;
+  player.playbackRate = rate;
+}
+
+function toggleMute() {
+  if (hasPlayableVideo()) {
+    player.muted = !player.muted;
+  }
+}
+
+/**
+ * Fullscreen the whole stage rather than the <video> element, so the tag
+ * editor (which sits on top of the video) is still visible.
+ */
+function toggleFullscreen() {
+  if (!hasPlayableVideo()) {
+    return;
+  }
+  if (document.fullscreenElement) {
+    document.exitFullscreen();
+  } else {
+    dom.stage.requestFullscreen().catch(() => showToast("Fullscreen isn't available here."));
+  }
 }
 
 /* ---------- 4. Tag editor ---------- */
@@ -494,11 +528,19 @@ function renderPlaybackState() {
   dom.backBtn.disabled = !ready;
   dom.forwardBtn.disabled = !ready;
   dom.addTagBtn.disabled = !ready;
+  dom.muteBtn.disabled = !ready;
+  dom.fullscreenBtn.disabled = !ready;
 
   const isPlaying = ready && !player.paused;
   dom.playIcon.setAttribute("href", isPlaying ? "#i-pause" : "#i-play");
   dom.playBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+  renderMuteState();
   renderCurrentTime();
+}
+
+function renderMuteState() {
+  dom.muteIcon.setAttribute("href", player.muted ? "#i-muted" : "#i-volume");
+  dom.muteBtn.setAttribute("aria-label", player.muted ? "Unmute" : "Mute");
 }
 
 function renderCurrentTime() {
@@ -705,16 +747,71 @@ function handleGlobalKeydown(event) {
     }
     return;
   }
-  if (isTypingTarget(event.target)) {
+  // The help dialog closes itself on Escape; ignore other keys while it's open.
+  if (dom.helpDialog.open || isTypingTarget(event.target)) {
     return;
   }
 
-  if (event.key.toLowerCase() === "t") {
-    event.preventDefault();
-    // Holding T fires repeated keydown events; only the first should tag.
-    if (!event.repeat) {
-      requestNewTag();
-    }
+  const key = event.key;
+  const target = event.target;
+  const isPlaybackKey = key === " " || key === "ArrowLeft" || key === "ArrowRight";
+
+  // A focused <video> already handles Space and arrows with its native
+  // controls; handling them here too would toggle or seek twice.
+  if (target === player && isPlaybackKey) {
+    return;
+  }
+  // A focused <select> uses arrows, Space and Enter to change its value.
+  if (target.tagName === "SELECT" && (isPlaybackKey || key === "ArrowUp" || key === "ArrowDown" || key === "Enter")) {
+    return;
+  }
+
+  // Letters are lowercased so Caps Lock and Shift don't matter.
+  const action = getShortcutAction(key.length === 1 ? key.toLowerCase() : key, event.shiftKey);
+  if (!action) {
+    return;
+  }
+  // Stops Space/arrows from scrolling the page, and Space from also
+  // "clicking" whatever button currently has focus.
+  event.preventDefault();
+  // Holding a key fires repeated keydown events. Repeats are fine for
+  // seeking, but must not create a pile of tags or flicker play/pause.
+  if (event.repeat && !action.allowRepeat) {
+    return;
+  }
+  action.run();
+}
+
+/** Map a key to the action it triggers, or null if it isn't a shortcut. */
+function getShortcutAction(key, shiftKey) {
+  const seekStep = shiftKey ? 10 : 5;
+  switch (key) {
+    case "t":
+      return { run: requestNewTag };
+    case " ":
+      return { run: togglePlayback };
+    case "ArrowLeft":
+      return { run: () => skipBy(-seekStep), allowRepeat: true };
+    case "ArrowRight":
+      return { run: () => skipBy(seekStep), allowRepeat: true };
+    case "j":
+      return { run: () => jumpToAdjacentTag(-1) };
+    case "k":
+      return { run: () => jumpToAdjacentTag(1) };
+    case "m":
+      return { run: toggleMute };
+    case "f":
+      return { run: toggleFullscreen };
+    case "?":
+      return { run: openHelp };
+    default:
+      return null;
+  }
+}
+
+function openHelp() {
+  if (!dom.helpDialog.open) {
+    dom.helpDialog.showModal();
   }
 }
 
@@ -787,6 +884,14 @@ function setupPlayer() {
   dom.backBtn.addEventListener("click", () => skipBy(-5));
   dom.forwardBtn.addEventListener("click", () => skipBy(5));
   dom.bannerClose.addEventListener("click", hideBanner);
+
+  player.addEventListener("volumechange", renderMuteState);
+  dom.muteBtn.addEventListener("click", toggleMute);
+  dom.fullscreenBtn.addEventListener("click", toggleFullscreen);
+  dom.speedSelect.addEventListener("change", () => setPlaybackSpeed(Number(dom.speedSelect.value)));
+
+  dom.helpBtn.addEventListener("click", openHelp);
+  dom.helpClose.addEventListener("click", () => dom.helpDialog.close());
 }
 
 function setupTagging() {
