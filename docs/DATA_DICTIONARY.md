@@ -1,0 +1,90 @@
+# Data dictionary
+
+This describes how VOD Tagger stores reviews. Schema version 2 is being introduced in v1.5. Version 1 records (saved by v1.0) are still read and are upgraded in memory by `analytics/review-model.js`; nothing in storage is rewritten when they are read.
+
+Status: draft. The review model reads version 2, but the app does not save version 2 records yet.
+
+## Conventions
+
+- Times inside a video are seconds from the start of the file, stored as decimals (e.g. `872.412`).
+- Durations are seconds.
+- `null` means "unknown" or "not recorded". It is never used to mean zero. A count of zero is `0`.
+- Text fields are trimmed. An empty string is stored as `null`.
+- Unknown or invalid values are replaced with `null` when read, never guessed.
+
+## Storage
+
+| Key | Contents |
+|---|---|
+| `vod-tagger:session:<video id>` | One review (JSON) |
+| `vod-tagger:session:<video id>:backup` | Raw copy of a review that couldn't be parsed. Ignored by analytics. |
+| `vod-tagger:settings` | UI settings. Ignored by analytics. |
+
+`<video id>` is `name|size|lastModified` of the local video file. See the README for its limitations.
+
+## Review (schema version 2)
+
+| Field | Type | Notes |
+|---|---|---|
+| `schemaVersion` | number | `2` |
+| `id` | string | Unique review id. Version 1 reviews use their video id. |
+| `video` | object or null | Details of the local file (below). |
+| `metadata` | object | Match details entered by the user (below). Every field is optional. |
+| `status` | `"in_progress"`, `"completed"` or null | null for version 1 reviews, where completion was never recorded. |
+| `reviewedSeconds` | number or null | Seconds of gameplay actually reviewed. null when not tracked. This is not the same as the video's length. |
+| `tags` | array | Tags (below). An empty array is valid: a completed review with no tags is a real observation. |
+| `createdAt` | ISO 8601 timestamp or null | When the review was created. |
+| `updatedAt` | ISO 8601 timestamp or null | Last change to the review. |
+
+### video
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | File name |
+| `size` | number or null | Bytes |
+| `lastModified` | number or null | Milliseconds since 1970-01-01 (from the browser's File API) |
+| `duration` | number or null | Length of the video file in seconds. Can include loading screens or post-game footage, so it is not gameplay duration. |
+
+### metadata
+
+| Field | Type | Allowed values |
+|---|---|---|
+| `title` | string or null | Free text, up to 80 characters |
+| `game` | string or null | e.g. `"League of Legends"` |
+| `matchDate` | `"YYYY-MM-DD"` or null | Calendar date of the match. Impossible dates (e.g. `2026-02-31`) are rejected. Never filled in automatically. |
+| `character` | string or null | Champion, agent, car, etc. |
+| `role` | string or null | e.g. `"Mid"` |
+| `result` | `"Win"`, `"Loss"`, `"Remake"` or null | |
+| `gameMode` | string or null | e.g. `"Ranked Solo/Duo"` |
+| `map` | string or null | |
+| `sessionId` | string or null | Groups games played in one sitting |
+| `sessionGameNumber` | integer ≥ 1 or null | Position of the game in its session |
+| `gameplayDuration` | number ≥ 0 or null | Match length in seconds |
+| `patch` | string or null | Game version, e.g. `"14.24"` |
+| `practiceGoal` | string or null | Up to 200 characters |
+
+## Tag
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | Unique within a review |
+| `timestamp` | number ≥ 0 | Seconds into the video. Tags after the end of the video are kept but reported as a warning. |
+| `category` | string | Default list in `review-core.js` (`CATEGORIES`); other values are allowed, up to 40 characters |
+| `evaluation` | `"Mistake"`, `"Good Play"`, `"Neutral"` | Invalid values become `"Neutral"` when read |
+| `note` | string | Up to 2000 characters; may be empty |
+| `createdAt` | ISO 8601 timestamp | |
+| `severity` | optional: `"Minor"`, `"Moderate"`, `"Major"`, `"Critical"` | Omitted when not recorded |
+| `cause` | optional string | Suggested values in `CAUSES`; custom text allowed, up to 60 characters |
+| `consequence` | optional string | Suggested values in `CONSEQUENCES`; custom text allowed, up to 60 characters |
+
+The optional tag fields are omitted entirely (not set to null) when they weren't recorded, so tags from v1.0 keep exactly the same shape.
+
+## Version 1 to version 2
+
+| Version 1 | Version 2 |
+|---|---|
+| `version: 1` | `schemaVersion: 2` |
+| no review id | `id` = video id |
+| no metadata | every metadata field `null` |
+| no completion info | `status: null`, `reviewedSeconds: null` |
+| `updatedAt` | kept |

@@ -1,0 +1,166 @@
+/* ==========================================================================
+   analytics/review-model.js
+   Reads saved reviews into one consistent shape (schema version 2) for
+   analytics. Reviews saved by v1.0 (schema version 1) are upgraded in
+   memory only: nothing in localStorage is rewritten here.
+
+   Depends on review-core.js (VodCore.sanitizeTags).
+   See docs/DATA_DICTIONARY.md for every field.
+   ========================================================================== */
+
+const ReviewModel = (function () {
+  "use strict";
+
+  const SCHEMA_VERSION = 2;
+  const SESSION_KEY_PREFIX = "vod-tagger:session:";
+  const MATCH_RESULTS = ["Win", "Loss", "Remake"];
+  const REVIEW_STATUSES = ["in_progress", "completed"];
+  const TEXT_FIELDS = ["title", "game", "character", "role", "gameMode", "map", "sessionId", "patch", "practiceGoal"];
+
+  /* ---------- Field cleaners: each returns a valid value or null ---------- */
+
+  function cleanText(value, maxLength = 80) {
+    if (typeof value !== "string" || value.trim() === "") return null;
+    return value.trim().slice(0, maxLength);
+  }
+
+  function cleanNonNegativeNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  }
+
+  function cleanPositiveInteger(value) {
+    return Number.isInteger(value) && value >= 1 ? value : null;
+  }
+
+  /** Match dates are calendar dates ("2026-12-14"), not timestamps. */
+  function cleanDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const date = new Date(`${value}T00:00:00Z`);
+    // Rejects impossible dates like 2026-02-31, which Date would roll over.
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) ? value : null;
+  }
+
+  function cleanIsoTimestamp(value) {
+    return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null;
+  }
+
+  function cleanEnum(value, allowed) {
+    return allowed.includes(value) ? value : null;
+  }
+
+  /* ---------- Reviews ---------- */
+
+  /**
+   * Turn a stored or imported review (v1 or v2) into a v2 review.
+   * Returns { ok: true, review, skippedTags, warnings } or { ok: false, error }.
+   * Unknown or invalid optional values become null rather than being guessed.
+   */
+  function normalizeReview(raw, fallbackId) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ok: false, error: "not a review object" };
+    }
+    if (raw.version !== 1 && raw.version !== SCHEMA_VERSION) {
+      return { ok: false, error: `unsupported schema version ${String(raw.version)}` };
+    }
+    if (!Array.isArray(raw.tags)) {
+      return { ok: false, error: "missing tag list" };
+    }
+
+    const id = cleanText(raw.id, 200) || cleanText(fallbackId, 200);
+    if (!id) {
+      return { ok: false, error: "review has no id" };
+    }
+
+    const v = raw.video && typeof raw.video === "object" ? raw.video : null;
+    const video = v && typeof v.name === "string"
+      ? {
+          name: v.name,
+          size: cleanNonNegativeNumber(v.size),
+          lastModified: cleanNonNegativeNumber(v.lastModified),
+          duration: cleanNonNegativeNumber(v.duration), // video file length, in seconds
+        }
+      : null;
+
+    const m = raw.metadata && typeof raw.metadata === "object" ? raw.metadata : {};
+    const metadata = {};
+    for (const field of TEXT_FIELDS) {
+      metadata[field] = cleanText(m[field], field === "practiceGoal" ? 200 : 80);
+    }
+    metadata.result = cleanEnum(m.result, MATCH_RESULTS);
+    metadata.matchDate = cleanDate(m.matchDate);
+    metadata.sessionGameNumber = cleanPositiveInteger(m.sessionGameNumber);
+    metadata.gameplayDuration = cleanNonNegativeNumber(m.gameplayDuration); // seconds of actual match time
+
+    const { tags, skipped } = VodCore.sanitizeTags(raw.tags);
+
+    // Flag (but keep) tags past the end of the video. Deleting user data
+    // because of a metadata problem would be worse than reporting it.
+    const warnings = [];
+    if (video && video.duration !== null) {
+      const late = tags.filter((tag) => tag.timestamp > video.duration + 1).length;
+      if (late > 0) warnings.push(`${late} tag(s) are after the end of the video`);
+    }
+
+    const review = {
+      schemaVersion: SCHEMA_VERSION,
+      id,
+      video,
+      metadata,
+      status: cleanEnum(raw.status, REVIEW_STATUSES), // null = unknown (all v1 reviews)
+      reviewedSeconds: cleanNonNegativeNumber(raw.reviewedSeconds), // null = not tracked
+      tags,
+      createdAt: cleanIsoTimestamp(raw.createdAt),
+      updatedAt: cleanIsoTimestamp(raw.updatedAt),
+    };
+    return { ok: true, review, skippedTags: skipped, warnings };
+  }
+
+  /**
+   * Read every saved review from a Storage-like object (localStorage, or a
+   * fake one in tests). Settings, backups and other apps' keys are ignored.
+   * Returns { reviews, problems } where problems lists unreadable entries.
+   */
+  function loadAllReviews(storage) {
+    const byId = new Map();
+    const problems = [];
+
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key || !key.startsWith(SESSION_KEY_PREFIX) || key.endsWith(":backup")) {
+        continue;
+      }
+      let raw;
+      try {
+        raw = JSON.parse(storage.getItem(key));
+      } catch (error) {
+        problems.push({ key, error: "invalid JSON" });
+        continue;
+      }
+      // v1 reviews have no id of their own; the video id in the key is unique per review.
+      const result = normalizeReview(raw, key.slice(SESSION_KEY_PREFIX.length));
+      if (!result.ok) {
+        problems.push({ key, error: result.error });
+        continue;
+      }
+      const review = result.review;
+      const existing = byId.get(review.id);
+      if (existing) {
+        // Same review stored twice: keep the most recently updated copy.
+        problems.push({ key, error: `duplicate review id ${review.id}` });
+        if ((review.updatedAt || "") <= (existing.updatedAt || "")) continue;
+      }
+      byId.set(review.id, review);
+    }
+    return { reviews: [...byId.values()], problems };
+  }
+
+  return {
+    SCHEMA_VERSION,
+    SESSION_KEY_PREFIX,
+    MATCH_RESULTS,
+    REVIEW_STATUSES,
+    cleanDate,
+    normalizeReview,
+    loadAllReviews,
+  };
+})();

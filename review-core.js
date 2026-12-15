@@ -29,6 +29,20 @@ const VodCore = (function () {
 
   const EVALUATIONS = ["Mistake", "Good Play", "Neutral"];
 
+  // Optional tag details (added in v1.5). Severity is a fixed scale so it can
+  // be compared across reviews; causes and consequences are suggestions and
+  // custom text is allowed.
+  const SEVERITIES = ["Minor", "Moderate", "Major", "Critical"];
+  const CAUSES = [
+    "Overextension", "Poor map awareness", "Mechanical error", "Poor timing", "Lack of information",
+    "Resource mismanagement", "Miscommunication", "Incorrect decision", "Other",
+  ];
+  const CONSEQUENCES = [
+    "Death", "Lost objective", "Lost teamfight", "Resource loss", "Missed opportunity",
+    "Positional disadvantage", "Other",
+  ];
+  const MAX_LABEL_LENGTH = 60;
+
   const FALLBACK_COLOR = "#8b95a5";
 
   function getCategoryColor(categoryName) {
@@ -234,7 +248,7 @@ const VodCore = (function () {
         : "Other";
     const hasValidDate = typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt));
     const hasValidId = typeof raw.id === "string" && raw.id.length > 0 && raw.id.length <= 100;
-    return {
+    const tag = {
       id: hasValidId ? raw.id : generateId(),
       timestamp: raw.timestamp,
       category,
@@ -242,6 +256,20 @@ const VodCore = (function () {
       note: typeof raw.note === "string" ? raw.note.slice(0, MAX_NOTE_LENGTH) : "",
       createdAt: hasValidDate ? raw.createdAt : new Date().toISOString(),
     };
+    // Optional v1.5 fields are only added when present and valid, so older
+    // tags (and exports made by v1.0) keep exactly the same shape.
+    if (SEVERITIES.includes(raw.severity)) tag.severity = raw.severity;
+    const cause = cleanLabel(raw.cause);
+    if (cause) tag.cause = cause;
+    const consequence = cleanLabel(raw.consequence);
+    if (consequence) tag.consequence = consequence;
+    return tag;
+  }
+
+  /** Trimmed, length-limited text, or null if empty or not a string. */
+  function cleanLabel(value) {
+    if (typeof value !== "string" || value.trim() === "") return null;
+    return value.trim().slice(0, MAX_LABEL_LENGTH);
   }
 
   /** Clean a list of tags, skipping invalid ones and repeated ids. */
@@ -435,6 +463,9 @@ const VodCore = (function () {
   return {
     CATEGORIES,
     EVALUATIONS,
+    SEVERITIES,
+    CAUSES,
+    CONSEQUENCES,
     REVIEW_VERSION,
     validateReview,
     videoMatches,
