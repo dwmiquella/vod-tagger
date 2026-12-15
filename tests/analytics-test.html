@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOD Tagger analytics tests</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #121316; color: #e8e9ec; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 18px; }
+    #summary { margin: 0 0 16px; font-weight: 600; }
+    .pass { color: #4cc38a; }
+    .fail { color: #ef6b6b; }
+    .pending { color: #e2b553; }
+    ol { padding-left: 20px; }
+    li { margin: 2px 0; }
+    li pre { margin: 4px 0 8px; padding: 8px; background: #1a1c20; color: #f2b3b3; white-space: pre-wrap; }
+    h2 { margin: 18px 0 4px; font-size: 14px; color: #9a9fab; }
+  </style>
+</head>
+<body>
+  <h1>VOD Tagger analytics tests</h1>
+  <p id="summary">Running…</p>
+  <div id="results"></div>
+
+  <script src="../review-core.js"></script>
+  <script src="../analytics/review-model.js"></script>
+  <script src="../analytics/aggregation.js"></script>
+  <script src="test-runner.js"></script>
+  <script>
+    "use strict";
+
+    /* ---------- Helpers ---------- */
+
+    // Minimal stand-in for localStorage so tests never touch real saved reviews.
+    function fakeStorage(entries) {
+      const keys = Object.keys(entries);
+      return { length: keys.length, key: (i) => keys[i], getItem: (key) => entries[key] ?? null };
+    }
+
+    function tag(timestamp, category, evaluation, extra = {}) {
+      return { id: `t-${timestamp}`, timestamp, category, evaluation, note: "", createdAt: "2026-12-14T18:30:00.000Z", ...extra };
+    }
+
+    // Compare count objects key by key, so the order you create keys in doesn't matter.
+    function assertCounts(actual, expected) {
+      assert(actual && typeof actual === "object", `expected an object but got ${JSON.stringify(actual)}`);
+      const actualKeys = Object.keys(actual).sort();
+      const expectedKeys = Object.keys(expected).sort();
+      assertEqual(actualKeys, expectedKeys, "keys");
+      for (const key of expectedKeys) {
+        assertEqual(actual[key], expected[key], `count for "${key}"`);
+      }
+    }
+
+    const legacyReview = {
+      version: 1,
+      video: { name: "ranked_game.mp4", size: 1000, lastModified: 5, duration: 1842.5 },
+      tags: [tag(872.412, "Vision", "Mistake"), tag(1125, "Objectives", "Good Play")],
+      updatedAt: "2026-12-14T19:00:00.000Z",
+    };
+
+    /* ======================================================================
+       Engineering tests (Claude-owned code)
+       ====================================================================== */
+
+    group("Review model: normalizeReview");
+    test("upgrades a v1 review without inventing metadata", () => {
+      const result = ReviewModel.normalizeReview(legacyReview, "ranked_game.mp4|1000|5");
+      assert(result.ok, result.error);
+      const r = result.review;
+      assertEqual(r.schemaVersion, 2);
+      assertEqual(r.id, "ranked_game.mp4|1000|5", "falls back to the storage key id");
+      assertEqual(r.metadata.matchDate, null, "match date is unknown, not guessed");
+      assertEqual(r.metadata.result, null);
+      assertEqual(r.status, null, "completion is unknown for v1 reviews");
+      assertEqual(r.reviewedSeconds, null);
+      assertEqual(r.tags.length, 2);
+      assertEqual(r.updatedAt, "2026-12-14T19:00:00.000Z");
+    });
+    test("keeps valid v2 metadata and drops invalid values", () => {
+      const r = ReviewModel.normalizeReview({
+        version: 2, id: "rev-1", tags: [], status: "completed", reviewedSeconds: 1500,
+        metadata: {
+          game: "League of Legends", character: "  Ahri ", result: "Win", matchDate: "2026-12-10",
+          sessionGameNumber: 3, gameplayDuration: 1800, role: "", map: 42,
+        },
+      }).review;
+      assertEqual(r.metadata.character, "Ahri", "trimmed");
+      assertEqual([r.metadata.result, r.metadata.matchDate, r.metadata.sessionGameNumber], ["Win", "2026-12-10", 3]);
+      assertEqual([r.metadata.role, r.metadata.map], [null, null], "empty and wrong-type values become null");
+      assertEqual([r.status, r.reviewedSeconds], ["completed", 1500]);
+    });
+    test("rejects impossible values", () => {
+      const r = ReviewModel.normalizeReview({
+        version: 2, id: "rev-2", tags: [], status: "done", reviewedSeconds: -5,
+        metadata: { result: "Victory", matchDate: "2026-02-31", sessionGameNumber: 0, gameplayDuration: Infinity },
+      }).review;
+      assertEqual([r.status, r.reviewedSeconds], [null, null]);
+      assertEqual([r.metadata.result, r.metadata.matchDate, r.metadata.sessionGameNumber, r.metadata.gameplayDuration], [null, null, null, null]);
+    });
+    test("a completed review with zero tags is still a valid review", () => {
+      const result = ReviewModel.normalizeReview({ version: 2, id: "clean-game", tags: [], status: "completed" });
+      assert(result.ok);
+      assertEqual(result.review.tags, []);
+    });
+    test("keeps optional tag details and drops invalid ones", () => {
+      const r = ReviewModel.normalizeReview({
+        version: 2, id: "rev-3",
+        tags: [tag(10, "Positioning", "Mistake", { severity: "Major", cause: "Overextension", consequence: "Death" }),
+               tag(20, "Vision", "Mistake", { severity: "Huge", cause: "   " })],
+      }).review;
+      assertEqual([r.tags[0].severity, r.tags[0].cause, r.tags[0].consequence], ["Major", "Overextension", "Death"]);
+      assertEqual(["severity" in r.tags[1], "cause" in r.tags[1]], [false, false]);
+    });
+    test("flags tags after the end of the video without deleting them", () => {
+      const result = ReviewModel.normalizeReview({ ...legacyReview, tags: [tag(5000, "Vision", "Mistake")] }, "x");
+      assertEqual(result.review.tags.length, 1);
+      assertEqual(result.warnings.length, 1);
+    });
+    test("rejects non-reviews and unknown versions", () => {
+      assert(!ReviewModel.normalizeReview(null).ok);
+      assert(!ReviewModel.normalizeReview([]).ok);
+      assert(!ReviewModel.normalizeReview({ version: 3, id: "a", tags: [] }).ok);
+      assert(!ReviewModel.normalizeReview({ version: 2, id: "a" }).ok, "missing tags");
+      assert(!ReviewModel.normalizeReview({ version: 2, tags: [] }).ok, "no id and no fallback");
+    });
+
+    group("Review model: loadAllReviews");
+    test("reads sessions and ignores settings, backups and other keys", () => {
+      const storage = fakeStorage({
+        "vod-tagger:settings": JSON.stringify({ leadIn: 3 }),
+        "vod-tagger:session:a|1|1": JSON.stringify(legacyReview),
+        "vod-tagger:session:a|1|1:backup": "{broken",
+        "some-other-app": "{}",
+      });
+      const { reviews, problems } = ReviewModel.loadAllReviews(storage);
+      assertEqual(reviews.map((r) => r.id), ["a|1|1"]);
+      assertEqual(problems, []);
+    });
+    test("reports corrupted entries and keeps going", () => {
+      const storage = fakeStorage({
+        "vod-tagger:session:bad": "{not json",
+        "vod-tagger:session:wrong": JSON.stringify({ version: 1 }),
+        "vod-tagger:session:good": JSON.stringify(legacyReview),
+      });
+      const { reviews, problems } = ReviewModel.loadAllReviews(storage);
+      assertEqual(reviews.length, 1);
+      assertEqual(problems.map((p) => p.key), ["vod-tagger:session:bad", "vod-tagger:session:wrong"]);
+    });
+    test("duplicate review ids keep the most recently updated copy", () => {
+      const older = { version: 2, id: "same", tags: [], updatedAt: "2026-12-01T00:00:00.000Z" };
+      const newer = { version: 2, id: "same", tags: [tag(1, "Vision", "Mistake")], updatedAt: "2026-12-05T00:00:00.000Z" };
+      const { reviews, problems } = ReviewModel.loadAllReviews(fakeStorage({
+        "vod-tagger:session:k1": JSON.stringify(newer),
+        "vod-tagger:session:k2": JSON.stringify(older),
+      }));
+      assertEqual(reviews.length, 1);
+      assertEqual(reviews[0].tags.length, 1, "newer copy kept");
+      assertEqual(problems.length, 1);
+    });
+
+    /* ======================================================================
+       Student exercises: Lesson 1, frequency counting
+       Expected values below were worked out by hand.
+       ====================================================================== */
+
+    // Five tags from one game: 3 mistakes, 1 good play, 1 neutral.
+    const gameTags = [
+      tag(30, "Vision", "Mistake"),
+      tag(95, "Positioning", "Mistake"),
+      tag(140, "Mechanics", "Good Play"),
+      tag(200, "Vision", "Mistake"),
+      tag(260, "Macro", "Neutral"),
+    ];
+
+    group("Lesson 1: countEvaluations");
+    test("counts a normal game", () => {
+      assertCounts(Aggregation.countEvaluations(gameTags), { Mistake: 3, "Good Play": 1, Neutral: 1, Unknown: 0 });
+    });
+    test("empty list gives all zeros (every key present)", () => {
+      assertCounts(Aggregation.countEvaluations([]), { Mistake: 0, "Good Play": 0, Neutral: 0, Unknown: 0 });
+    });
+    test("unrecognised evaluations count as Unknown", () => {
+      const messy = [{ evaluation: "mistake" }, {}, { evaluation: "Mistake" }, { evaluation: null }, { evaluation: "Good play" }];
+      assertCounts(Aggregation.countEvaluations(messy), { Mistake: 1, "Good Play": 0, Neutral: 0, Unknown: 4 });
+    });
+    test("a single tag", () => {
+      assertCounts(Aggregation.countEvaluations([tag(1, "Laning", "Good Play")]), { Mistake: 0, "Good Play": 1, Neutral: 0, Unknown: 0 });
+    });
+    test("does not modify the input", () => {
+      const copy = JSON.parse(JSON.stringify(gameTags));
+      Aggregation.countEvaluations(gameTags);
+      assertEqual(gameTags, copy);
+    });
+    test("throws TypeError when tags is not an array", () => {
+      assertThrows(() => Aggregation.countEvaluations(null), TypeError, "null");
+      assertThrows(() => Aggregation.countEvaluations("Mistake"), TypeError, "string");
+      assertThrows(() => Aggregation.countEvaluations({ evaluation: "Mistake" }), TypeError, "single object");
+    });
+    test("100,000 tags", () => {
+      const evaluations = ["Mistake", "Good Play", "Neutral"];
+      const many = Array.from({ length: 100000 }, (_, i) => ({ evaluation: evaluations[i % 3] }));
+      // i % 3 === 0 for i = 0, 3, ..., 99999 -> 33,334 mistakes; the other two get 33,333 each.
+      assertCounts(Aggregation.countEvaluations(many), { Mistake: 33334, "Good Play": 33333, Neutral: 33333, Unknown: 0 });
+    });
+
+    group("Lesson 1: countMistakes");
+    test("counts every mistake when no category is given", () => {
+      assertEqual(Aggregation.countMistakes(gameTags), 3);
+    });
+    test("counts mistakes in one category", () => {
+      assertEqual(Aggregation.countMistakes(gameTags, "Vision"), 2);
+      assertEqual(Aggregation.countMistakes(gameTags, "Positioning"), 1);
+    });
+    test("a category with only good plays has 0 mistakes", () => {
+      assertEqual(Aggregation.countMistakes(gameTags, "Mechanics"), 0);
+    });
+    test("a category that never appears has 0 mistakes", () => {
+      assertEqual(Aggregation.countMistakes(gameTags, "Teamfight"), 0);
+    });
+    test("empty list gives 0", () => {
+      assertEqual(Aggregation.countMistakes([]), 0);
+      assertEqual(Aggregation.countMistakes([], "Vision"), 0);
+    });
+    test("throws TypeError when tags is not an array", () => {
+      assertThrows(() => Aggregation.countMistakes(undefined), TypeError);
+    });
+
+    renderResults();
+  </script>
+</body>
+</html>
