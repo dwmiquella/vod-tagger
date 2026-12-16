@@ -116,7 +116,24 @@ const Aggregation = (function () {
    *   -> Map { "Vision" => [a, c], "Macro" => [b] }
    */
   function groupByCategory(tags) {
-    throw new NotImplementedError("groupByCategory");
+    if (!Array.isArray(tags)) {
+      throw new TypeError("tags must be an array");
+    }
+
+    const categoryMap = new Map();
+    
+    for (const tag of tags) {
+      let category = tag && tag.category;
+      if (typeof category !== "string" || category.trim() === "") {
+        category = "Uncategorized";
+      }
+
+      if (!categoryMap.has(category)) {
+        categoryMap.set(category, []);
+      }
+      categoryMap.get(category).push(tag);
+    }
+    return categoryMap;
   }
 
   /**
@@ -141,7 +158,38 @@ const Aggregation = (function () {
    *   -> [{ category: "Vision", count: 2, share: 0.6666... }, { category: "Macro", count: 1, share: 0.3333... }]
    */
   function calculateCategoryDistribution(tags, evaluation) {
-    throw new NotImplementedError("calculateCategoryDistribution");
+    if (!Array.isArray(tags)) {
+      throw new TypeError("tags must be an array");
+    }
+
+    const categoryCounts = new Map();
+    let totalCount = 0;
+
+    for (const tag of tags) {
+      if (!evaluation || tag.evaluation === evaluation) {
+        let category = tag && tag.category;
+        if (typeof category !== "string" || category.trim() === "") {
+          category = "Uncategorized";
+        }
+
+        categoryCounts.set(category, (categoryCounts.get(category) || 0) + 1);
+        totalCount++;
+      }
+    }
+
+    const distribution = [];
+    for (const [category, count] of categoryCounts.entries()) {
+      distribution.push({ category, count, share: count / totalCount });
+    }
+
+    distribution.sort((a, b) => {
+      if (b.count !== a.count) {
+        return b.count - a.count; // Sort by count descending
+      }
+      return a.category.localeCompare(b.category); // Sort by category name ascending
+    });
+
+    return distribution;
   }
 
   return {
