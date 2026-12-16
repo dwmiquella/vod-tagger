@@ -92,9 +92,63 @@ const Aggregation = (function () {
     return count;
   }
 
+  /* ---------- Grouping ---------- */
+
+  /**
+   * Group tags by their category.
+   *
+   * @param {Array<{category: string}>} tags
+   * @returns {Map<string, Array<object>>}  category -> the tags in that category
+   *
+   * Rules:
+   *  - Returns a Map (not a plain object). Categories are free text from
+   *    imported files, and a plain object breaks on names like "__proto__".
+   *  - Map keys appear in the order each category is first seen.
+   *  - Within a category, tags keep their original order. The arrays hold the
+   *    original tag objects (no copies needed).
+   *  - Categories are compared exactly: "vision" and "Vision" are different.
+   *  - A tag whose category is missing, not a string, or an empty string goes
+   *    under "Uncategorized".
+   *  - Throw a TypeError if `tags` is not an array. Don't modify the input.
+   *
+   * Example:
+   *   groupByCategory([{ id: "a", category: "Vision" }, { id: "b", category: "Macro" }, { id: "c", category: "Vision" }])
+   *   -> Map { "Vision" => [a, c], "Macro" => [b] }
+   */
+  function groupByCategory(tags) {
+    throw new NotImplementedError("groupByCategory");
+  }
+
+  /**
+   * How tags are spread across categories.
+   *
+   * @param {Array<{category: string, evaluation: string}>} tags
+   * @param {string} [evaluation]  if given, only tags with this evaluation are counted
+   * @returns {Array<{category: string, count: number, share: number}>}
+   *
+   * Rules:
+   *  - share = count / (number of tags counted). It is a proportion from 0 to 1,
+   *    not a percentage. Don't round it; rounding is the display's job.
+   *  - Only categories with count > 0 appear.
+   *  - Sorted by count, highest first; ties sorted by category name (A to Z).
+   *  - If nothing is counted (empty list, or no tag matches `evaluation`),
+   *    return an empty array.
+   *  - Missing categories count as "Uncategorized", as in groupByCategory.
+   *  - Throw a TypeError if `tags` is not an array. Don't modify the input.
+   *
+   * Example:
+   *   calculateCategoryDistribution([{ category: "Vision" }, { category: "Macro" }, { category: "Vision" }])
+   *   -> [{ category: "Vision", count: 2, share: 0.6666... }, { category: "Macro", count: 1, share: 0.3333... }]
+   */
+  function calculateCategoryDistribution(tags, evaluation) {
+    throw new NotImplementedError("calculateCategoryDistribution");
+  }
+
   return {
     NotImplementedError,
     countEvaluations,
     countMistakes,
+    groupByCategory,
+    calculateCategoryDistribution,
   };
 })();
