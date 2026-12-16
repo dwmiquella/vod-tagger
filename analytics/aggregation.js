@@ -40,8 +40,27 @@ const Aggregation = (function () {
    *   -> { Mistake: 2, "Good Play": 0, Neutral: 1, Unknown: 0 }
    */
   function countEvaluations(tags) {
-    // TODO (Derek): implement, then delete the line below.
-    throw new NotImplementedError("countEvaluations");
+    if (!Array.isArray(tags)) {
+      throw new TypeError("tags must be an array");
+    }
+
+    const counts = {
+      Mistake: 0,
+      "Good Play": 0,
+      Neutral: 0,
+      Unknown: 0,
+    };
+
+    for (const tag of tags) {
+      const evaluation = tag && tag.evaluation;
+      if (VodCore.EVALUATIONS.includes(evaluation)) {
+        counts[evaluation]++;
+      } else {
+        counts.Unknown++;
+      }
+    }
+
+    return counts;
   }
 
   /**
@@ -60,8 +79,19 @@ const Aggregation = (function () {
    *                  { evaluation: "Mistake", category: "Macro" }], "Vision")  -> 1
    */
   function countMistakes(tags, category) {
-    // TODO (Derek): implement, then delete the line below.
-    throw new NotImplementedError("countMistakes");
+    if (!Array.isArray(tags)) {
+      throw new TypeError("tags must be an array");
+    }
+
+    let count = 0;
+    for (const tag of tags) {
+      if (tag && tag.evaluation === "Mistake") {
+        if (!category || tag.category === category) {
+          count++;
+        }
+      }
+    }
+    return count;
   }
 
   return {
