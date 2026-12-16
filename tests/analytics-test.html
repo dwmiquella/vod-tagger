@@ -60,7 +60,7 @@
     };
 
     /* ======================================================================
-       Engineering tests (Claude-owned code)
+       Review model (analytics/review-model.js)
        ====================================================================== */
 
     group("Review model: normalizeReview");
@@ -160,7 +160,7 @@
     });
 
     /* ======================================================================
-       Student exercises: Lesson 1, frequency counting
+       Frequency counts (analytics/aggregation.js)
        Expected values below were worked out by hand.
        ====================================================================== */
 
@@ -173,7 +173,7 @@
       tag(260, "Macro", "Neutral"),
     ];
 
-    group("Lesson 1: countEvaluations");
+    group("Counting: countEvaluations");
     test("counts a normal game", () => {
       assertCounts(Aggregation.countEvaluations(gameTags), { Mistake: 3, "Good Play": 1, Neutral: 1, Unknown: 0 });
     });
@@ -204,7 +204,7 @@
       assertCounts(Aggregation.countEvaluations(many), { Mistake: 33334, "Good Play": 33333, Neutral: 33333, Unknown: 0 });
     });
 
-    group("Lesson 1: countMistakes");
+    group("Counting: countMistakes");
     test("counts every mistake when no category is given", () => {
       assertEqual(Aggregation.countMistakes(gameTags), 3);
     });

@@ -5,7 +5,7 @@
    Each test ends in one of three states:
      pass    - the function ran and every assertion held
      fail    - an assertion failed or the code threw an unexpected error
-     pending - the function is an unfinished exercise (it throws a
+     pending - the function isn't written yet (it throws a
                NotImplementedError). Pending is never counted as passing.
    ========================================================================== */
 
@@ -54,7 +54,7 @@ function assertThrows(fn, ErrorType, label = "") {
   try {
     fn();
   } catch (error) {
-    // Unfinished exercises stay pending instead of counting as a wrong error type.
+    // Unwritten functions stay pending instead of counting as a wrong error type.
     if (error && error.name === "NotImplementedError") throw error;
     if (!(error instanceof ErrorType)) {
       throw new Error(`${label ? label + ": " : ""}expected ${ErrorType.name} but got ${error && error.name}`);
@@ -92,7 +92,7 @@ function renderResults() {
   const failed = count("fail");
   const pending = count("pending");
   const summary = document.getElementById("summary");
-  summary.textContent = `${passed} passed, ${failed} failed, ${pending} pending (exercises not implemented yet), ${results.length} total`;
+  summary.textContent = `${passed} passed, ${failed} failed, ${pending} pending (not implemented yet), ${results.length} total`;
   summary.className = failed > 0 ? "fail" : pending > 0 ? "pending" : "pass";
   document.title = `${failed > 0 ? "FAIL" : pending > 0 ? "PENDING" : "PASS"} · ${document.title.replace(/^\w+ · /, "")}`;
   console.log(summary.textContent);

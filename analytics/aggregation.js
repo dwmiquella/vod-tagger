@@ -1,8 +1,6 @@
 /* ==========================================================================
    analytics/aggregation.js
    Counting and grouping functions for the analytics dashboard.
-
-   STUDENT-OWNED FILE: these functions are Derek's exercises (Module 1).
    Tests: tests/analytics-test.html
 
    Depends on review-core.js (VodCore.EVALUATIONS).
@@ -11,7 +9,7 @@
 const Aggregation = (function () {
   "use strict";
 
-  /** Thrown by exercises that haven't been written yet. The test page shows these as "pending". */
+  /** Thrown by functions that haven't been written yet. The test page shows these as "pending". */
   class NotImplementedError extends Error {
     constructor(functionName) {
       super(`${functionName}() is not implemented yet`);
@@ -19,7 +17,7 @@ const Aggregation = (function () {
     }
   }
 
-  /* ---------- Lesson 1: frequency counting ---------- */
+  /* ---------- Frequency counts ---------- */
 
   /**
    * Count how many tags have each evaluation.
@@ -33,7 +31,7 @@ const Aggregation = (function () {
    *    (missing, misspelled, different capitalisation) counts as "Unknown".
    *  - Throw a TypeError if `tags` is not an array.
    *  - Don't modify the input array or its tags.
-   *  - Challenge: look at each tag only once (a single pass).
+   *  - Looks at each tag once: O(n) time.
    *
    * Example:
    *   countEvaluations([{ evaluation: "Mistake" }, { evaluation: "Neutral" }, { evaluation: "Mistake" }])
