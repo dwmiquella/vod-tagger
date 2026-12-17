@@ -192,11 +192,77 @@ const Aggregation = (function () {
     return distribution;
   }
 
+  /* ---------- Across reviews ---------- */
+
+  /**
+   * Combine the tags of many reviews into one set of totals.
+   *
+   * @param {Array<{tags: Array<object>}>} reviews  reviews from ReviewModel.loadAllReviews
+   * @returns {{
+   *   reviewCount: number,
+   *   tagCount: number,
+   *   evaluations: {Mistake: number, "Good Play": number, Neutral: number, Unknown: number},
+   *   reviewsWithoutMistakes: number
+   * }}
+   *
+   * Rules:
+   *  - evaluations follows the same rules as countEvaluations, summed over every review.
+   *  - reviewsWithoutMistakes counts reviews that have no tag evaluated "Mistake".
+   *    A review with zero tags counts: it is a real review, not missing data.
+   *  - Which reviews to include (completed only, a date range, ...) is the caller's
+   *    choice; this function uses every review it is given.
+   *  - Throw a TypeError if `reviews` is not an array, or if any review's `tags`
+   *    is not an array. Don't modify the input.
+   *
+   * Example:
+   *   aggregateReviews([{ tags: [{ evaluation: "Mistake" }] }, { tags: [] }])
+   *   -> { reviewCount: 2, tagCount: 1,
+   *        evaluations: { Mistake: 1, "Good Play": 0, Neutral: 0, Unknown: 0 },
+   *        reviewsWithoutMistakes: 1 }
+   */
+  function aggregateReviews(reviews) {
+    throw new NotImplementedError("aggregateReviews");
+  }
+
+  /**
+   * In what fraction of reviews does each category appear?
+   *
+   * @param {Array<{tags: Array<object>}>} reviews
+   * @param {string} [evaluation]  if given, only tags with this evaluation count
+   * @returns {Array<{category: string, reviewsWithCategory: number, prevalence: number}>}
+   *
+   * Rules:
+   *  - prevalence = (reviews with at least one matching tag in that category)
+   *                 / (number of reviews given). A proportion from 0 to 1.
+   *  - A category that appears several times in one review counts once for that review.
+   *  - Reviews with no matching tags (including zero-tag reviews) still count in the
+   *    denominator.
+   *  - Only categories that appear at least once are listed.
+   *  - Sorted by prevalence, highest first; ties sorted by category name (A to Z).
+   *  - Missing or blank categories count as "Uncategorized", as in groupByCategory.
+   *  - Return an empty array when there are no reviews.
+   *  - Throw a TypeError if `reviews` is not an array, or if any review's `tags`
+   *    is not an array. Don't modify the input.
+   *
+   * Example:
+   *   calculateCategoryPrevalence([
+   *     { tags: [{ category: "Vision" }, { category: "Vision" }] },
+   *     { tags: [{ category: "Macro" }] },
+   *   ])
+   *   -> [{ category: "Macro", reviewsWithCategory: 1, prevalence: 0.5 },
+   *       { category: "Vision", reviewsWithCategory: 1, prevalence: 0.5 }]
+   */
+  function calculateCategoryPrevalence(reviews, evaluation) {
+    throw new NotImplementedError("calculateCategoryPrevalence");
+  }
+
   return {
     NotImplementedError,
     countEvaluations,
     countMistakes,
     groupByCategory,
     calculateCategoryDistribution,
+    aggregateReviews,
+    calculateCategoryPrevalence,
   };
 })();

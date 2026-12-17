@@ -333,6 +333,114 @@
       ]);
     });
 
+    /* ======================================================================
+       Across reviews (analytics/aggregation.js)
+       Four reviews, expected values worked out by hand:
+         R1: Vision M, Vision M, Macro N               (3 tags)
+         R2: Vision M, Laning GP                       (2 tags)
+         R3: no tags (a completed, clean review)       (0 tags)
+         R4: Macro M, Laning M, Laning GP, Vision ?    (4 tags; "?" = unknown evaluation)
+       Totals: 4 reviews, 9 tags; Mistake 5, Good Play 2, Neutral 1, Unknown 1.
+       ====================================================================== */
+
+    const reviewSet = [
+      { id: "R1", tags: [tag(10, "Vision", "Mistake"), tag(20, "Vision", "Mistake"), tag(30, "Macro", "Neutral")] },
+      { id: "R2", tags: [tag(10, "Vision", "Mistake"), tag(20, "Laning", "Good Play")] },
+      { id: "R3", tags: [] },
+      { id: "R4", tags: [tag(10, "Macro", "Mistake"), tag(20, "Laning", "Mistake"), tag(30, "Laning", "Good Play"), tag(40, "Vision", "bogus")] },
+    ];
+
+    function assertPrevalence(actual, expected) {
+      assert(Array.isArray(actual), `expected an array but got ${JSON.stringify(actual)}`);
+      assertEqual(actual.map((row) => [row.category, row.reviewsWithCategory]), expected.map((row) => [row[0], row[1]]), "categories and review counts");
+      expected.forEach((row, i) => assertClose(actual[i].prevalence, row[2], 1e-9, `prevalence for ${row[0]}`));
+    }
+
+    group("Across reviews: aggregateReviews");
+    test("totals four reviews", () => {
+      assertEqual(Aggregation.aggregateReviews(reviewSet), {
+        reviewCount: 4,
+        tagCount: 9,
+        evaluations: { Mistake: 5, "Good Play": 2, Neutral: 1, Unknown: 1 },
+        reviewsWithoutMistakes: 1,
+      });
+    });
+    test("evaluation counts add up to tagCount", () => {
+      const result = Aggregation.aggregateReviews(reviewSet);
+      const sum = Object.values(result.evaluations).reduce((a, b) => a + b, 0);
+      assertEqual(sum, result.tagCount);
+    });
+    test("a zero-tag review counts as a review without mistakes", () => {
+      const result = Aggregation.aggregateReviews([{ id: "clean", tags: [] }]);
+      assertEqual([result.reviewCount, result.tagCount, result.reviewsWithoutMistakes], [1, 0, 1]);
+    });
+    test("no reviews gives all zeros", () => {
+      assertEqual(Aggregation.aggregateReviews([]), {
+        reviewCount: 0,
+        tagCount: 0,
+        evaluations: { Mistake: 0, "Good Play": 0, Neutral: 0, Unknown: 0 },
+        reviewsWithoutMistakes: 0,
+      });
+    });
+    test("does not modify the input", () => {
+      const copy = JSON.parse(JSON.stringify(reviewSet));
+      Aggregation.aggregateReviews(reviewSet);
+      assertEqual(reviewSet, copy);
+    });
+    test("throws TypeError for bad input", () => {
+      assertThrows(() => Aggregation.aggregateReviews(null), TypeError, "reviews not an array");
+      assertThrows(() => Aggregation.aggregateReviews([{ id: "x" }]), TypeError, "review without a tag list");
+    });
+
+    group("Across reviews: calculateCategoryPrevalence");
+    test("mistakes: a category counts once per review", () => {
+      // Vision mistakes in R1 (twice) and R2 -> 2 of 4 reviews. Laning and Macro mistakes only in R4.
+      assertPrevalence(Aggregation.calculateCategoryPrevalence(reviewSet, "Mistake"), [
+        ["Vision", 2, 0.5], ["Laning", 1, 0.25], ["Macro", 1, 0.25],
+      ]);
+    });
+    test("all tags: any evaluation counts", () => {
+      // Vision in R1, R2, R4 -> 3/4. Laning in R2, R4 and Macro in R1, R4 -> 2/4 each.
+      assertPrevalence(Aggregation.calculateCategoryPrevalence(reviewSet), [
+        ["Vision", 3, 0.75], ["Laning", 2, 0.5], ["Macro", 2, 0.5],
+      ]);
+    });
+    test("zero-tag reviews stay in the denominator", () => {
+      const reviews = [{ tags: [tag(1, "Vision", "Mistake")] }, { tags: [] }, { tags: [] }, { tags: [] }];
+      assertPrevalence(Aggregation.calculateCategoryPrevalence(reviews, "Mistake"), [["Vision", 1, 0.25]]);
+    });
+    test("prevalence is not the same as share of tags", () => {
+      // Pooled, Vision is 3 of 5 mistakes (0.6), but it appears in only half the reviews.
+      const rows = Aggregation.calculateCategoryPrevalence(reviewSet, "Mistake");
+      assertClose(rows[0].prevalence, 0.5);
+      assertClose(Aggregation.calculateCategoryDistribution(reviewSet.flatMap((r) => r.tags), "Mistake")[0].share, 0.6);
+    });
+    test("no reviews, or no matching tags, gives an empty array", () => {
+      assertEqual(Aggregation.calculateCategoryPrevalence([]), []);
+      assertEqual(Aggregation.calculateCategoryPrevalence([{ tags: [] }, { tags: [] }]), []);
+      assertEqual(Aggregation.calculateCategoryPrevalence(reviewSet, "Neutral").map((r) => r.category), ["Macro"]);
+    });
+    test("missing categories count as Uncategorized", () => {
+      assertPrevalence(Aggregation.calculateCategoryPrevalence([{ tags: [{ evaluation: "Mistake" }] }, { tags: [] }]), [
+        ["Uncategorized", 1, 0.5],
+      ]);
+    });
+    test("does not modify the input", () => {
+      const copy = JSON.parse(JSON.stringify(reviewSet));
+      Aggregation.calculateCategoryPrevalence(reviewSet, "Mistake");
+      assertEqual(reviewSet, copy);
+    });
+    test("throws TypeError for bad input", () => {
+      assertThrows(() => Aggregation.calculateCategoryPrevalence("R1"), TypeError, "reviews not an array");
+      assertThrows(() => Aggregation.calculateCategoryPrevalence([{ tags: null }]), TypeError, "review without a tag list");
+    });
+    test("10,000 reviews", () => {
+      // Even-numbered reviews have one Vision mistake; odd ones are clean.
+      const many = Array.from({ length: 10000 }, (_, i) => ({ tags: i % 2 === 0 ? [{ category: "Vision", evaluation: "Mistake" }] : [] }));
+      assertPrevalence(Aggregation.calculateCategoryPrevalence(many, "Mistake"), [["Vision", 5000, 0.5]]);
+      assertEqual(Aggregation.aggregateReviews(many).reviewsWithoutMistakes, 5000);
+    });
+
     renderResults();
   </script>
 </body>
