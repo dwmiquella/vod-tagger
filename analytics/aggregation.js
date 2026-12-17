@@ -221,7 +221,41 @@ const Aggregation = (function () {
    *        reviewsWithoutMistakes: 1 }
    */
   function aggregateReviews(reviews) {
-    throw new NotImplementedError("aggregateReviews");
+    if (!Array.isArray(reviews)) {
+      throw new TypeError("reviews must be an array");
+    }
+
+    if (reviews.some(review => !Array.isArray(review.tags))) {
+      throw new TypeError("each review's tags must be an array");
+    }
+
+    const evaluations = {
+      Mistake: 0,
+      "Good Play": 0,
+      Neutral: 0,
+      Unknown: 0,
+    };
+
+    let tagCount = 0;
+    let reviewsWithoutMistakes = 0;
+
+    for (const review of reviews) {
+      const counts = countEvaluations(review.tags);
+      for (const key of Object.keys(evaluations)) {
+        evaluations[key] += counts[key];
+      }
+      tagCount += review.tags.length;
+      if (counts.Mistake === 0) {
+        reviewsWithoutMistakes++;
+      }
+    }
+
+    return {
+      reviewCount: reviews.length,
+      tagCount,
+      evaluations,
+      reviewsWithoutMistakes,
+    };
   }
 
   /**
@@ -253,7 +287,52 @@ const Aggregation = (function () {
    *       { category: "Vision", reviewsWithCategory: 1, prevalence: 0.5 }]
    */
   function calculateCategoryPrevalence(reviews, evaluation) {
-    throw new NotImplementedError("calculateCategoryPrevalence");
+    if (!Array.isArray(reviews)) {
+      throw new TypeError("reviews must be an array");
+    }
+
+    if (reviews.some(review => !Array.isArray(review.tags))) {
+      throw new TypeError("each review's tags must be an array");
+    }
+
+    const categoryReviewCounts = new Map();
+
+    for (const review of reviews) {
+      const seenCategories = new Set();
+      for (const tag of review.tags) {
+        if (!evaluation || (tag && tag.evaluation === evaluation)) {
+          let category = tag && tag.category;
+          if (typeof category !== "string" || category.trim() === "") {
+            category = "Uncategorized";
+          }
+          seenCategories.add(category);
+        }
+
+        for (const category of seenCategories) {
+          categoryReviewCounts.set(category, (categoryReviewCounts.get(category) || 0) + 1);
+        }
+      }
+
+      const totalReviews = reviews.length;
+      const prevalenceArray = [];
+      for (const [category, count] of categoryReviewCounts.entries()) {
+        prevalenceArray.push({
+          category,
+          reviewsWithCategory: count,
+          prevalence: count / totalReviews,
+        });
+      }
+
+      prevalenceArray.sort((a, b) => {
+        if (b.prevalence !== a.prevalence) {
+          return b.prevalence - a.prevalence; // Sort by prevalence descending
+        }
+        return a.category.localeCompare(b.category); // Sort by category name ascending
+      });
+
+      return prevalenceArray;
+    
+    }
   }
 
   return {
