@@ -94,6 +94,13 @@ const Aggregation = (function () {
 
   /* ---------- Grouping ---------- */
 
+  function normalizeCategory(category) {
+    if (typeof category !== "string" || category.trim() === "") {
+      return "Uncategorized";
+    }
+    return category;
+  }
+
   /**
    * Group tags by their category.
    *
@@ -123,10 +130,7 @@ const Aggregation = (function () {
     const categoryMap = new Map();
     
     for (const tag of tags) {
-      let category = tag && tag.category;
-      if (typeof category !== "string" || category.trim() === "") {
-        category = "Uncategorized";
-      }
+      const category = normalizeCategory(tag && tag.category);
 
       if (!categoryMap.has(category)) {
         categoryMap.set(category, []);
@@ -167,10 +171,7 @@ const Aggregation = (function () {
 
     for (const tag of tags) {
       if (!evaluation || (tag && tag.evaluation === evaluation)) {
-        let category = tag && tag.category;
-        if (typeof category !== "string" || category.trim() === "") {
-          category = "Uncategorized";
-        }
+        const category = normalizeCategory(tag && tag.category);
 
         categoryCounts.set(category, (categoryCounts.get(category) || 0) + 1);
         totalCount++;
@@ -301,38 +302,33 @@ const Aggregation = (function () {
       const seenCategories = new Set();
       for (const tag of review.tags) {
         if (!evaluation || (tag && tag.evaluation === evaluation)) {
-          let category = tag && tag.category;
-          if (typeof category !== "string" || category.trim() === "") {
-            category = "Uncategorized";
-          }
-          seenCategories.add(category);
-        }
-
-        for (const category of seenCategories) {
-          categoryReviewCounts.set(category, (categoryReviewCounts.get(category) || 0) + 1);
+          seenCategories.add(normalizeCategory(tag && tag.category));
         }
       }
 
-      const totalReviews = reviews.length;
-      const prevalenceArray = [];
-      for (const [category, count] of categoryReviewCounts.entries()) {
-        prevalenceArray.push({
-          category,
-          reviewsWithCategory: count,
-          prevalence: count / totalReviews,
-        });
+      for (const category of seenCategories) {
+        categoryReviewCounts.set(category, (categoryReviewCounts.get(category) || 0) + 1);
       }
-
-      prevalenceArray.sort((a, b) => {
-        if (b.prevalence !== a.prevalence) {
-          return b.prevalence - a.prevalence; // Sort by prevalence descending
-        }
-        return a.category.localeCompare(b.category); // Sort by category name ascending
-      });
-
-      return prevalenceArray;
-    
     }
+
+    const totalReviews = reviews.length;
+    const prevalenceArray = [];
+    for (const [category, count] of categoryReviewCounts.entries()) {
+      prevalenceArray.push({
+        category,
+        reviewsWithCategory: count,
+        prevalence: count / totalReviews,
+      });
+    }
+
+    prevalenceArray.sort((a, b) => {
+      if (b.prevalence !== a.prevalence) {
+        return b.prevalence - a.prevalence; // Sort by prevalence descending
+      }
+      return a.category.localeCompare(b.category); // Sort by category name ascending
+    });
+
+    return prevalenceArray;
   }
 
   return {
