@@ -373,10 +373,14 @@ kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* "safe" scrolls instead of cutting off the top when the content is taller
+     than the box. Browsers without it fall back to plain centring. */
   justify-content: center;
+  justify-content: safe center;
   gap: 8px;
   margin: 14px;
   padding: 24px;
+  overflow-y: auto;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
   background: var(--panel);
@@ -451,6 +455,16 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
+}
+
+.review-overview {
+  margin-top: 12px;
+}
+
+.overview-stats {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 12px;
 }
 
 .stage-overlay,

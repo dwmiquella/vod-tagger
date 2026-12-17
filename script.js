@@ -59,6 +59,9 @@ const dom = {
   saveStatus: document.getElementById("save-status"),
   recentReviews: document.getElementById("recent-reviews"),
   recentList: document.getElementById("recent-list"),
+  reviewOverview: document.getElementById("review-overview"),
+  overviewStats: document.getElementById("overview-stats"),
+  overviewList: document.getElementById("overview-list"),
   changeVideoBtn: document.getElementById("change-video-btn"),
   banner: document.getElementById("banner"),
   bannerText: document.getElementById("banner-text"),
@@ -866,6 +869,44 @@ function renderRecentReviews() {
       const item = document.createElement("li");
       const count = `${session.tagCount} ${session.tagCount === 1 ? "tag" : "tags"}`;
       item.append(createTextElement("span", "recent-name", session.name), createTextElement("span", "", count));
+      return item;
+    })
+  );
+  renderReviewOverview();
+}
+
+/** Totals across every saved review. Hidden until there are at least two to compare. */
+function renderReviewOverview() {
+  let reviews = [];
+  if (state.storageAvailable) {
+    try {
+      reviews = ReviewModel.loadAllReviews(localStorage).reviews;
+    } catch (error) {
+      reviews = [];
+    }
+  }
+  dom.reviewOverview.hidden = reviews.length < 2;
+  if (reviews.length < 2) {
+    return;
+  }
+
+  const totals = Aggregation.aggregateReviews(reviews);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  dom.overviewStats.textContent = [
+    plural(totals.reviewCount, "review"),
+    plural(totals.evaluations.Mistake, "mistake"),
+    `${totals.reviewsWithoutMistakes} with no mistakes tagged`,
+  ].join(" · ");
+
+  // Most common mistake areas: in how many reviews each one shows up.
+  const rows = Aggregation.calculateCategoryPrevalence(reviews, "Mistake").slice(0, 3);
+  dom.overviewList.replaceChildren(
+    ...rows.map((row) => {
+      const item = document.createElement("li");
+      item.append(
+        createTextElement("span", "recent-name", `${row.category} mistakes`),
+        createTextElement("span", "", `in ${row.reviewsWithCategory} of ${totals.reviewCount} reviews`)
+      );
       return item;
     })
   );
