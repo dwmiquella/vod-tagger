@@ -107,7 +107,7 @@ const Aggregation = (function () {
    *  - Within a category, tags keep their original order. The arrays hold the
    *    original tag objects (no copies needed).
    *  - Categories are compared exactly: "vision" and "Vision" are different.
-   *  - A tag whose category is missing, not a string, or an empty string goes
+   *  - A tag whose category is missing, not a string, a string of spaces, or an empty string goes
    *    under "Uncategorized".
    *  - Throw a TypeError if `tags` is not an array. Don't modify the input.
    *
@@ -166,7 +166,7 @@ const Aggregation = (function () {
     let totalCount = 0;
 
     for (const tag of tags) {
-      if (!evaluation || tag.evaluation === evaluation) {
+      if (!evaluation || (tag && tag.evaluation === evaluation)) {
         let category = tag && tag.category;
         if (typeof category !== "string" || category.trim() === "") {
           category = "Uncategorized";

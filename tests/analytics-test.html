@@ -306,6 +306,11 @@
       const onlyMistakes = [tag(1, "Vision", "Mistake")];
       assertEqual(Aggregation.calculateCategoryDistribution(onlyMistakes, "Good Play"), []);
     });
+    test("null tags are skipped when filtering by evaluation", () => {
+      assertDistribution(Aggregation.calculateCategoryDistribution([
+        null, tag(1, "Vision", "Mistake"),
+      ], "Mistake"), [["Vision", 1, 1]]);
+    });
     test("missing categories count as Uncategorized", () => {
       assertDistribution(Aggregation.calculateCategoryDistribution([{ evaluation: "Mistake" }, tag(1, "Vision", "Mistake")]), [
         ["Uncategorized", 1, 0.5], ["Vision", 1, 0.5],
