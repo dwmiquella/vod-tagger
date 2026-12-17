@@ -919,6 +919,15 @@ kbd {
   color: var(--text);
 }
 
+.bar-row.has-share {
+  grid-template-columns: 130px 1fr 28px 36px;
+}
+
+.bar-share {
+  text-align: right;
+  color: var(--text-faint);
+}
+
 .bars-empty {
   margin: 0;
   color: var(--text-faint);
@@ -1358,6 +1367,10 @@ kbd {
 
   .bar-row {
     grid-template-columns: 110px 1fr 24px;
+  }
+
+  .bar-row.has-share {
+    grid-template-columns: 110px 1fr 24px 36px;
   }
 
   .tag-actions {

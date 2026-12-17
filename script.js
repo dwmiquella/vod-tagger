@@ -36,7 +36,6 @@ const {
   validateReview,
   videoMatches,
   mergeTags,
-  summarizeTags,
   countMistakesByInterval,
   toMarkdown,
   toCsv,
@@ -1130,16 +1129,22 @@ function renderSummary() {
   if (state.video === null) {
     return;
   }
-  const summary = summarizeTags(state.tags);
-  dom.statTotal.textContent = summary.total;
-  dom.statMistakes.textContent = summary.mistakes;
-  dom.statGood.textContent = summary.goodPlays;
-  dom.statTopCategory.textContent = summary.isTopCategoryTied ? "Tied" : summary.mostFrequentCategory || "–";
+  const counts = Aggregation.countEvaluations(state.tags);
+  dom.statTotal.textContent = state.tags.length;
+  dom.statMistakes.textContent = counts.Mistake;
+  dom.statGood.textContent = counts["Good Play"];
 
-  // Category bars, largest first.
-  const categoryRows = Object.entries(summary.byCategory)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => ({ label: name, count, color: getCategoryColor(name) }));
+  // Already sorted: largest first, ties A to Z.
+  const distribution = Aggregation.calculateCategoryDistribution(state.tags);
+  const isTied = distribution.length > 1 && distribution[1].count === distribution[0].count;
+  dom.statTopCategory.textContent = distribution.length === 0 ? "–" : isTied ? "Tied" : distribution[0].category;
+
+  const categoryRows = distribution.map((row) => ({
+    label: row.category,
+    count: row.count,
+    share: row.share,
+    color: getCategoryColor(row.category),
+  }));
   renderBars(dom.categoryBars, categoryRows, "No tags yet.");
 
   const { midStartMinutes, lateStartMinutes } = state.settings;
@@ -1158,7 +1163,10 @@ function renderSummary() {
   );
 }
 
-/** Simple horizontal bars: each width is the count relative to the largest count. */
+/**
+ * Simple horizontal bars: each width is the count relative to the largest count.
+ * Rows with a `share` (0 to 1) also show it as a percentage.
+ */
 function renderBars(container, rows, emptyText) {
   if (rows.length === 0 && emptyText) {
     container.replaceChildren(createTextElement("p", "bars-empty", emptyText));
@@ -1177,6 +1185,10 @@ function renderBars(container, rows, emptyText) {
       fill.style.setProperty("--bar-color", row.color);
       track.append(fill);
       element.append(createTextElement("span", "", row.label), track, createTextElement("span", "bar-count mono", row.count));
+      if (typeof row.share === "number") {
+        element.classList.add("has-share");
+        element.append(createTextElement("span", "bar-share mono", `${Math.round(row.share * 100)}%`));
+      }
       return element;
     })
   );
