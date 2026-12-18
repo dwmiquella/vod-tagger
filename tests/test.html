@@ -130,6 +130,43 @@
       assert(a !== b);
     });
 
+    /* ---------- Tag details ---------- */
+
+    group("Tag details: withTagDetails");
+    const plainTag = C.createTag({ timestamp: 42, category: "Positioning", evaluation: "Mistake", note: "caught in river" });
+    test("adds valid details", () => {
+      const tag = C.withTagDetails(plainTag, { severity: "Major", cause: "Overextension", consequence: "Death" });
+      assertEqual([tag.severity, tag.cause, tag.consequence], ["Major", "Overextension", "Death"]);
+      assertEqual([tag.id, tag.timestamp, tag.note], [plainTag.id, 42, "caught in river"], "other fields kept");
+    });
+    test("custom text is trimmed and cut to 60 characters", () => {
+      const tag = C.withTagDetails(plainTag, { cause: "  Greedy wave  ", consequence: "z".repeat(90) });
+      assertEqual([tag.cause, tag.consequence.length], ["Greedy wave", 60]);
+    });
+    test("blank or invalid values leave the field out entirely", () => {
+      const tag = C.withTagDetails(plainTag, { severity: "Huge", cause: "   ", consequence: 7 });
+      assertEqual(["severity" in tag, "cause" in tag, "consequence" in tag], [false, false, false]);
+      assertEqual(Object.keys(tag), Object.keys(plainTag), "same shape as a tag without details");
+    });
+    test("clearing a detail removes it from a tag that had it", () => {
+      const detailed = C.withTagDetails(plainTag, { severity: "Minor", cause: "Poor timing" });
+      const cleared = C.withTagDetails(detailed, { severity: "", cause: "Poor timing" });
+      assertEqual(["severity" in cleared, cleared.cause], [false, "Poor timing"]);
+    });
+    test("no details argument removes all details", () => {
+      const detailed = C.withTagDetails(plainTag, { severity: "Critical" });
+      assert(!("severity" in C.withTagDetails(detailed)));
+    });
+    test("does not change the tag it was given", () => {
+      const before = JSON.stringify(plainTag);
+      C.withTagDetails(plainTag, { severity: "Major" });
+      assertEqual(JSON.stringify(plainTag), before);
+    });
+    test("saved details survive cleaning on load", () => {
+      const tag = C.withTagDetails(plainTag, { severity: "Moderate", cause: "Custom reason", consequence: "Lost objective" });
+      assertEqual(C.sanitizeTag(JSON.parse(JSON.stringify(tag))), tag);
+    });
+
     /* ---------- Saving reviews ---------- */
 
     group("Saving: which reviews are kept");

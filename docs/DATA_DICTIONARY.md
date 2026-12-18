@@ -2,7 +2,7 @@
 
 This describes how VOD Tagger stores reviews. Schema version 2 is being introduced in v1.5. Version 1 records (saved by v1.0) are still read and are upgraded in memory by `analytics/review-model.js`; nothing in storage is rewritten when they are read.
 
-Status: draft until tag details can be entered. The app saves and exports version 2 records, imports both versions, and has a form for every metadata field. Tag details (`severity`, `cause`, `consequence`) can't be entered in the app yet, so they are absent in practice.
+Status: current for v1.5.0. The app saves and exports version 2 records, imports both versions, has a form for every metadata field, and lets each tag carry the optional details below.
 
 ## Conventions
 

@@ -979,6 +979,46 @@ kbd {
   font-size: 12px;
 }
 
+/* ---------- Tag details (inside the editor) ---------- */
+
+.editor-details {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.editor-details-toggle {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.editor-details-toggle::marker {
+  color: var(--text-faint);
+}
+
+.editor-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.editor-details-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.tag-details {
+  display: block;
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Match details ---------- */
 
 .details-hint {

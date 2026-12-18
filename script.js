@@ -19,6 +19,10 @@
 const {
   CATEGORIES,
   EVALUATIONS,
+  SEVERITIES,
+  CAUSES,
+  CONSEQUENCES,
+  withTagDetails,
   getCategoryColor,
   formatTime,
   clampTime,
@@ -98,6 +102,13 @@ const dom = {
   categoryOptions: document.getElementById("category-options"),
   evaluationOptions: document.getElementById("evaluation-options"),
   noteInput: document.getElementById("note-input"),
+  editorDetails: document.getElementById("editor-details"),
+  editorDetailsHint: document.getElementById("editor-details-hint"),
+  severityOptions: document.getElementById("severity-options"),
+  causeInput: document.getElementById("cause-input"),
+  consequenceInput: document.getElementById("consequence-input"),
+  causeSuggestions: document.getElementById("cause-suggestions"),
+  consequenceSuggestions: document.getElementById("consequence-suggestions"),
   editorCancel: document.getElementById("editor-cancel"),
   tagList: document.getElementById("tags"),
   tagCount: document.getElementById("tag-count"),
@@ -392,7 +403,7 @@ function editTag(tagId) {
   openEditor({ mode: "edit", tagId: tag.id, ...tag });
 }
 
-function openEditor({ mode, tagId = null, timestamp, category, evaluation, note }) {
+function openEditor({ mode, tagId = null, timestamp, category, evaluation, note, severity = "", cause = "", consequence = "" }) {
   // If the editor is already open (e.g. editing another tag), discard that first.
   if (state.editor) {
     closeEditor({ restorePlayback: false });
@@ -413,6 +424,12 @@ function openEditor({ mode, tagId = null, timestamp, category, evaluation, note 
   setCheckedRadio("category", category);
   setCheckedRadio("evaluation", evaluation);
   dom.noteInput.value = note;
+  setCheckedRadio("severity", severity);
+  dom.causeInput.value = cause;
+  dom.consequenceInput.value = consequence;
+  // Collapsed for quick tagging; open when the tag already has details to show.
+  dom.editorDetails.open = Boolean(severity || cause || consequence);
+  renderEditorDetailsHint();
   dom.editor.hidden = false;
   dom.noteInput.focus();
 }
@@ -428,15 +445,16 @@ function saveEditor() {
     evaluation: getCheckedRadio("evaluation") || "Neutral",
     note: dom.noteInput.value,
   };
+  const details = readEditorDetails();
   // Remember the choices so the next quick tag starts with them.
   state.settings.lastCategory = values.category;
   state.settings.lastEvaluation = values.evaluation;
   saveSettings();
 
   if (editor.mode === "create") {
-    addTag(createTag({ timestamp: editor.timestamp, ...values }));
+    addTag(withTagDetails(createTag({ timestamp: editor.timestamp, ...values }), details));
   } else {
-    updateTag(editor.tagId, values);
+    updateTag(editor.tagId, values, details);
   }
   closeEditor({ restorePlayback: true });
 }
@@ -464,6 +482,21 @@ function closeEditor({ restorePlayback }) {
   }
 }
 
+function readEditorDetails() {
+  return {
+    severity: getCheckedRadio("severity") || "",
+    cause: dom.causeInput.value,
+    consequence: dom.consequenceInput.value,
+  };
+}
+
+/** Show what's set on the closed Details section, so nothing filled in is hidden. */
+function renderEditorDetailsHint() {
+  const { severity, cause, consequence } = readEditorDetails();
+  const parts = [severity, cause.trim(), consequence.trim()].filter((part) => part);
+  dom.editorDetailsHint.textContent = parts.length > 0 ? parts.join(" · ") : "optional";
+}
+
 function setCheckedRadio(name, value) {
   const radio = dom.editor.querySelector(`input[name="${name}"][value="${CSS.escape(value)}"]`);
   if (radio) {
@@ -484,9 +517,22 @@ function buildEditorOptions() {
   for (const evaluation of EVALUATIONS) {
     dom.evaluationOptions.append(createChip("evaluation", evaluation, null));
   }
+  // "None" has an empty value, so a severity can be cleared again.
+  dom.severityOptions.append(createChip("severity", "", null, "None"));
+  for (const severity of SEVERITIES) {
+    dom.severityOptions.append(createChip("severity", severity, null));
+  }
+  dom.causeSuggestions.append(...CAUSES.map(createSuggestion));
+  dom.consequenceSuggestions.append(...CONSEQUENCES.map(createSuggestion));
 }
 
-function createChip(name, value, color) {
+function createSuggestion(value) {
+  const option = document.createElement("option");
+  option.value = value;
+  return option;
+}
+
+function createChip(name, value, color, text = value) {
   const label = document.createElement("label");
   label.className = "chip";
   const input = document.createElement("input");
@@ -498,7 +544,7 @@ function createChip(name, value, color) {
     label.style.setProperty("--chip-color", color);
     label.append(createCategoryDot(color));
   }
-  label.append(value);
+  label.append(text);
   return label;
 }
 
@@ -518,10 +564,12 @@ function addTag(tag) {
   setTags([...state.tags, tag]);
 }
 
-function updateTag(tagId, changes) {
+function updateTag(tagId, changes, details) {
   setTags(
     state.tags.map((tag) =>
-      tag.id === tagId ? { ...tag, ...changes, note: changes.note.trim(), updatedAt: new Date().toISOString() } : tag
+      tag.id === tagId
+        ? withTagDetails({ ...tag, ...changes, note: changes.note.trim(), updatedAt: new Date().toISOString() }, details)
+        : tag
     )
   );
 }
@@ -1159,9 +1207,10 @@ function createTagElement(tag) {
   main.type = "button";
   main.className = "tag-main";
   main.dataset.action = "seek";
+  const detailText = formatTagDetails(tag);
   main.setAttribute(
     "aria-label",
-    `Jump to ${formatTime(tag.timestamp)}, ${tag.category}, ${tag.evaluation}${tag.note ? `: ${tag.note}` : ""}`
+    `Jump to ${formatTime(tag.timestamp)}, ${tag.category}, ${tag.evaluation}${detailText ? `, ${detailText}` : ""}${tag.note ? `: ${tag.note}` : ""}`
   );
 
   const line = document.createElement("span");
@@ -1177,7 +1226,11 @@ function createTagElement(tag) {
   if (!tag.note) {
     note.classList.add("is-empty");
   }
-  main.append(line, note);
+  main.append(line);
+  if (detailText) {
+    main.append(createTextElement("span", "tag-details", detailText));
+  }
+  main.append(note);
 
   const actions = document.createElement("div");
   actions.className = "tag-actions";
@@ -1188,6 +1241,15 @@ function createTagElement(tag) {
 
   item.append(main, actions);
   return item;
+}
+
+/** "Major · cause: Overextension · led to: Death", or "" for a tag without details. */
+function formatTagDetails(tag) {
+  const parts = [];
+  if (tag.severity) parts.push(tag.severity);
+  if (tag.cause) parts.push(`cause: ${tag.cause}`);
+  if (tag.consequence) parts.push(`led to: ${tag.consequence}`);
+  return parts.join(" · ");
 }
 
 function createTextElement(tagName, className, text) {
@@ -1548,7 +1610,7 @@ function openHelp() {
 
 function handleEditorKeydown(event) {
   // Enter saves; Shift+Enter inserts a new line in the note.
-  if (event.key === "Enter" && !event.shiftKey && event.target.tagName !== "BUTTON") {
+  if (event.key === "Enter" && !event.shiftKey && event.target.tagName !== "BUTTON" && event.target.tagName !== "SUMMARY") {
     event.preventDefault();
     saveEditor();
   }
@@ -1703,6 +1765,8 @@ function setupTagging() {
     saveEditor();
   });
   dom.editor.addEventListener("keydown", handleEditorKeydown);
+  dom.editor.addEventListener("input", renderEditorDetailsHint);
+  dom.editor.addEventListener("change", renderEditorDetailsHint);
   dom.editorCancel.addEventListener("click", () => closeEditor({ restorePlayback: true }));
 
   dom.leadInSelect.addEventListener("change", () => {

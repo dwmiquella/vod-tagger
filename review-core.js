@@ -284,14 +284,24 @@ const VodCore = (function () {
       note: typeof raw.note === "string" ? raw.note.slice(0, MAX_NOTE_LENGTH) : "",
       createdAt: hasValidDate ? raw.createdAt : new Date().toISOString(),
     };
-    // Optional v1.5 fields are only added when present and valid, so older
-    // tags (and exports made by v1.0) keep exactly the same shape.
-    if (SEVERITIES.includes(raw.severity)) tag.severity = raw.severity;
-    const cause = cleanLabel(raw.cause);
-    if (cause) tag.cause = cause;
-    const consequence = cleanLabel(raw.consequence);
-    if (consequence) tag.consequence = consequence;
-    return tag;
+    return withTagDetails(tag, raw);
+  }
+
+  /**
+   * Return a copy of a tag with its optional details (severity, cause,
+   * consequence) taken from `details`. Each one is only added when present
+   * and valid; a blank or invalid value removes it. Tags without details
+   * therefore keep exactly the shape v1.0 used.
+   */
+  function withTagDetails(tag, details = {}) {
+    const { severity, cause, consequence, ...rest } = tag;
+    const result = { ...rest };
+    if (SEVERITIES.includes(details.severity)) result.severity = details.severity;
+    const cleanCause = cleanLabel(details.cause);
+    if (cleanCause) result.cause = cleanCause;
+    const cleanConsequence = cleanLabel(details.consequence);
+    if (cleanConsequence) result.consequence = cleanConsequence;
+    return result;
   }
 
   /** Trimmed, length-limited text, or null if empty or not a string. */
@@ -523,6 +533,7 @@ const VodCore = (function () {
     shouldKeepSession,
     parseDuration,
     sanitizeTag,
+    withTagDetails,
     sanitizeTags,
   };
 })();

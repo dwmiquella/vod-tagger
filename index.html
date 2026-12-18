@@ -104,6 +104,25 @@
           </fieldset>
           <label for="note-input" class="visually-hidden">Note (optional)</label>
           <textarea id="note-input" class="note-input" rows="2" maxlength="2000" placeholder="Note (optional)"></textarea>
+          <details id="editor-details" class="editor-details">
+            <summary class="editor-details-toggle">Details <span id="editor-details-hint" class="details-hint">optional</span></summary>
+            <div class="editor-details-body">
+              <fieldset class="chip-group">
+                <legend class="chip-legend">Severity</legend>
+                <div id="severity-options" class="chips"></div>
+              </fieldset>
+              <div class="editor-details-fields">
+                <label class="field">Cause
+                  <input type="text" id="cause-input" class="input" maxlength="60" list="cause-suggestions" autocomplete="off" placeholder="Pick or type">
+                </label>
+                <label class="field">Consequence
+                  <input type="text" id="consequence-input" class="input" maxlength="60" list="consequence-suggestions" autocomplete="off" placeholder="Pick or type">
+                </label>
+              </div>
+              <datalist id="cause-suggestions"></datalist>
+              <datalist id="consequence-suggestions"></datalist>
+            </div>
+          </details>
           <div class="editor-actions">
             <span class="editor-hint"><kbd>Enter</kbd> save <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Esc</kbd> cancel</span>
             <button type="button" id="editor-cancel" class="btn btn-ghost btn-small">Cancel</button>
