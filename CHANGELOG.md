@@ -2,7 +2,7 @@
 
 Notable changes to VOD Tagger. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.5.0] - Unreleased
+## [1.5.0] - 2026-12-18
 
 Adds match details, tag details, a review history and exports across many reviews, so reviews can be analysed together instead of one at a time. Everything still runs in the browser, offline, with no account or server.
 
@@ -60,5 +60,5 @@ First release.
 - Collapsible review summary.
 - Browser-based unit tests for the review logic.
 
-[1.5.0]: https://github.com/dwmiquella/vod-tagger/compare/366d1eb...feature/v1.5-analytics
+[1.5.0]: https://github.com/dwmiquella/vod-tagger/compare/366d1eb...v1.5.0
 [1.0.0]: https://github.com/dwmiquella/vod-tagger/tree/366d1eb
