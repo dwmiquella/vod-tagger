@@ -96,8 +96,37 @@ Reading a review doesn't change storage, with one exception: when a review with 
 
 Builds between v1.0 and the first version 2 build wrote an optional `status` into version 1 records. That field is still read.
 
-Files exported by v1.0 (`version: 1`) and by later builds (`schemaVersion: 2`) can both be imported. An import adds or replaces tags only; the imported file's metadata and status are not applied to the open review.
+Files exported by v1.0 (`version: 1`) and by later builds (`schemaVersion: 2`) can both be imported. An import adds or replaces tags only; the imported file's metadata and status are not applied to the open review. Dataset files (below) can't be imported yet.
 
 ### Which reviews are stored
 
 A review is kept in storage when it has at least one tag, its status is `"completed"`, or at least one metadata field is filled in. A review that was opened but never tagged, completed or described is not stored. A completed review with no tags stays, so a clean game counts as a review with no mistakes instead of disappearing.
+
+## Multi-review export
+
+The review history exports the reviews it is showing (all of them, or the ones matching its filters) in three formats. Values are written as stored: nothing is filled in, rounded or calculated. A version 1 review is exported in its version 2 shape, so its unknown fields are empty.
+
+### Dataset file (`vod-tagger-dataset-YYYY-MM-DD.json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `format` | string | always `"vod-tagger-dataset"` |
+| `formatVersion` | integer | `1` |
+| `schemaVersion` | integer | schema of each review record (`2`) |
+| `exportedAt` | ISO timestamp | when the file was made |
+| `reviews` | array | full review records, as described above |
+
+### `vod-tagger-reviews-YYYY-MM-DD.csv`
+
+One row per review. Columns: `review_id`, `title`, `game`, `match_date`, `result`, `gameplay_duration_seconds`, `character`, `role`, `game_mode`, `map`, `patch`, `session_id`, `session_game_number`, `practice_goal`, `status`, `reviewed_seconds`, `video_name`, `video_size_bytes`, `video_last_modified_ms`, `video_duration_seconds`, `created_at`, `updated_at`.
+
+### `vod-tagger-tags-YYYY-MM-DD.csv`
+
+One row per tag. `review_id` links each tag to its row in the reviews file. Columns: `review_id`, `tag_id`, `timestamp_seconds`, `time` (mm:ss), `category`, `evaluation`, `severity`, `cause`, `consequence`, `note`, `created_at`. A review with no tags has no rows here but still has its row in the reviews file.
+
+### CSV rules (both files)
+
+- UTF-8 with a byte order mark, CRLF line breaks, a header row.
+- An empty cell means unknown (`null`) or, for tag details, not given.
+- Numbers are written in full (`872.412`), timestamps as ISO text.
+- Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheet apps don't run it as a formula. Text with commas, quotes or line breaks is quoted.

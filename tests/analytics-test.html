@@ -24,6 +24,7 @@
 
   <script src="../review-core.js"></script>
   <script src="../analytics/review-model.js"></script>
+  <script src="../analytics/dataset-export.js"></script>
   <script src="../analytics/aggregation.js"></script>
   <script src="test-runner.js"></script>
   <script>
@@ -261,6 +262,166 @@
         ["a|1|1", null, 2],   // never recorded: stays unknown
         ["odd|1|1", null, 2], // invalid value: unknown, not guessed
       ]);
+    });
+
+    /* ---------- Review history ---------- */
+
+    function savedReview(id, metadata, extra = {}) {
+      const result = ReviewModel.normalizeReview({
+        schemaVersion: 2,
+        id,
+        video: { name: `${id}.mp4`, size: 10, lastModified: 1, duration: 600 },
+        metadata,
+        status: "in_progress",
+        tags: [],
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        ...extra,
+      });
+      assert(result.ok, result.error);
+      return result.review;
+    }
+
+    const historySet = [
+      savedReview("r1", { title: "Ranked 1", game: "Valorant", character: "Jett", matchDate: "2026-12-01" }, { status: "completed", updatedAt: "2026-12-05T10:00:00.000Z" }),
+      savedReview("r2", { game: "LoL", practiceGoal: "Ward the river" }, { updatedAt: "2026-12-12T10:00:00.000Z" }),
+      ReviewModel.normalizeReview({ ...legacyReview, updatedAt: undefined }, "r3").review, // v1: no status, no edit date
+      savedReview("r4", { game: "Valorant", matchDate: "2026-12-09" }, { updatedAt: "2026-12-08T10:00:00.000Z" }),
+    ];
+    const ids = (reviews) => reviews.map((r) => r.id);
+
+    group("Review history: filterReviews");
+    test("no filters keeps every review, in order, as a new array", () => {
+      const result = ReviewModel.filterReviews(historySet);
+      assertEqual(ids(result), ["r1", "r2", "r3", "r4"]);
+      assert(result !== historySet, "returns a new array");
+    });
+    test("filters by status, including not recorded", () => {
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { status: "completed" })), ["r1"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { status: "in_progress" })), ["r2", "r4"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { status: "unknown" })), ["r3"]);
+    });
+    test("filters by game, including not set", () => {
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { game: "Valorant" })), ["r1", "r4"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { game: "none" })), ["r3"]);
+    });
+    test("search ignores case and checks title, details and file name", () => {
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { query: "jett" })), ["r1"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { query: " RIVER " })), ["r2"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { query: "ranked_game" })), ["r3"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { query: "   " })), ["r1", "r2", "r3", "r4"]);
+    });
+    test("filters combine", () => {
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { game: "Valorant", status: "in_progress" })), ["r4"]);
+      assertEqual(ids(ReviewModel.filterReviews(historySet, { game: "LoL", query: "jett" })), []);
+    });
+
+    group("Review history: sortReviews and listGames");
+    test("last edited first, unknown edit dates last", () => {
+      assertEqual(ids(ReviewModel.sortReviews(historySet, "updated")), ["r2", "r4", "r1", "r3"]);
+    });
+    test("by match date, then last edited for reviews without one", () => {
+      assertEqual(ids(ReviewModel.sortReviews(historySet, "matchDate")), ["r4", "r1", "r2", "r3"]);
+    });
+    test("sorting does not modify the input", () => {
+      ReviewModel.sortReviews(historySet, "updated");
+      assertEqual(ids(historySet), ["r1", "r2", "r3", "r4"]);
+    });
+    test("listGames gives each game once, A to Z", () => {
+      assertEqual(ReviewModel.listGames(historySet), ["LoL", "Valorant"]);
+      assertEqual(ReviewModel.listGames([]), []);
+    });
+
+    /* ---------- Multi-review export (analytics/dataset-export.js) ---------- */
+
+    // Split simple CSV text (no commas inside values) into rows of named cells.
+    function readCsv(text) {
+      assert(text.endsWith("\r\n"), "ends with a CRLF line break");
+      const [header, ...lines] = text.slice(0, -2).split("\r\n");
+      const names = header.split(",");
+      return lines.map((line) => {
+        const cells = line.split(",");
+        assertEqual(cells.length, names.length, `cells in "${line}"`);
+        return Object.fromEntries(names.map((name, i) => [name, cells[i]]));
+      });
+    }
+
+    const exportSet = [
+      historySet[0],
+      savedReview("r5", { game: "LoL", gameplayDuration: 1935, sessionGameNumber: 2 }, {
+        createdAt: "2026-12-11T09:00:00.000Z",
+        tags: [
+          tag(872.412, "Vision", "Mistake", { id: "a", severity: "Major", cause: "Greed", consequence: "Death" }),
+          tag(65, "Macro", "Neutral", { id: "b" }),
+        ],
+      }),
+    ];
+
+    group("Multi-review export: reviews.csv");
+    test("one row per review, columns in a fixed order", () => {
+      const header = DatasetExport.toReviewsCsv([]).split("\r\n")[0];
+      assertEqual(header, "review_id,title,game,match_date,result,gameplay_duration_seconds,character,role,game_mode,map,patch,session_id,session_game_number,practice_goal,status,reviewed_seconds,video_name,video_size_bytes,video_last_modified_ms,video_duration_seconds,created_at,updated_at");
+      assertEqual(readCsv(DatasetExport.toReviewsCsv(exportSet)).length, 2);
+    });
+    test("values are written as stored; unknown values are empty", () => {
+      const [r1, r5] = readCsv(DatasetExport.toReviewsCsv(exportSet));
+      assertEqual([r1.review_id, r1.title, r1.game, r1.match_date, r1.status, r1.video_name], ["r1", "Ranked 1", "Valorant", "2026-12-01", "completed", "r1.mp4"]);
+      assertEqual([r1.result, r1.gameplay_duration_seconds, r1.created_at], ["", "", ""], "not filled in");
+      assertEqual([r5.gameplay_duration_seconds, r5.session_game_number, r5.video_duration_seconds], ["1935", "2", "600"]);
+      assertEqual(r5.created_at, "2026-12-11T09:00:00.000Z");
+    });
+    test("v1 reviews export with their unknown fields empty", () => {
+      const [row] = readCsv(DatasetExport.toReviewsCsv([historySet[2]]));
+      assertEqual([row.review_id, row.status, row.updated_at, row.video_name], ["r3", "", "", "ranked_game.mp4"]);
+    });
+    test("text that looks like a formula is neutralised and commas are quoted", () => {
+      const risky = savedReview("r6", { title: "=HYPERLINK(\"x\")", practiceGoal: "trade, then back" });
+      const line = DatasetExport.toReviewsCsv([risky]).split("\r\n")[1];
+      assert(line.includes(`"'=HYPERLINK(""x"")"`), line);
+      assert(line.includes(`"trade, then back"`), line);
+    });
+
+    group("Multi-review export: tags.csv");
+    test("one row per tag, linked to its review", () => {
+      const rows = readCsv(DatasetExport.toTagsCsv(exportSet));
+      assertEqual(rows.map((row) => [row.review_id, row.tag_id]), [["r5", "b"], ["r5", "a"]], "r1 has no tags; tags in saved order");
+    });
+    test("time, details and missing details", () => {
+      const [b, a] = readCsv(DatasetExport.toTagsCsv(exportSet));
+      assertEqual([a.timestamp_seconds, a.time, a.category, a.evaluation], ["872.412", "14:32", "Vision", "Mistake"]);
+      assertEqual([a.severity, a.cause, a.consequence], ["Major", "Greed", "Death"]);
+      assertEqual([b.severity, b.cause, b.consequence, b.note], ["", "", "", ""]);
+    });
+    test("header only when there are no tags", () => {
+      assertEqual(DatasetExport.toTagsCsv([historySet[0]]), "review_id,tag_id,timestamp_seconds,time,category,evaluation,severity,cause,consequence,note,created_at\r\n");
+    });
+    test("formula protection applies to notes and details", () => {
+      const r = savedReview("r7", {}, { tags: [tag(5, "Vision", "Mistake", { note: "+1 kill", cause: "@team" })] });
+      const line = DatasetExport.toTagsCsv([r]).split("\r\n")[1];
+      assert(line.includes(",'@team,") && line.includes(",'+1 kill,"), line);
+    });
+
+    group("Multi-review export: dataset file");
+    test("wraps full review records with format details", () => {
+      const dataset = DatasetExport.buildDataset(exportSet, "2026-12-17T12:00:00.000Z");
+      assertEqual(Object.keys(dataset), ["format", "formatVersion", "schemaVersion", "exportedAt", "reviews"]);
+      assertEqual([dataset.format, dataset.formatVersion, dataset.schemaVersion], ["vod-tagger-dataset", 1, 2]);
+      assertEqual(dataset.reviews, exportSet);
+    });
+    test("every review in the file reads back unchanged", () => {
+      const dataset = JSON.parse(JSON.stringify(DatasetExport.buildDataset(historySet, "2026-12-17T12:00:00.000Z")));
+      for (const review of dataset.reviews) {
+        const result = ReviewModel.normalizeReview(review);
+        assert(result.ok, result.error);
+        assertEqual(result.review, review);
+      }
+    });
+    test("isDataset tells a dataset from a single review", () => {
+      assert(DatasetExport.isDataset(DatasetExport.buildDataset([], "x")));
+      assert(!DatasetExport.isDataset(historySet[0]), "a review record");
+      assert(!DatasetExport.isDataset(null) && !DatasetExport.isDataset([]), "null and arrays");
+    });
+    test("file names use the local date", () => {
+      assertEqual(DatasetExport.getDatasetFileName("tags", "csv", new Date(2026, 11, 7, 23, 30)), "vod-tagger-tags-2026-12-07.csv");
     });
 
     /* ======================================================================

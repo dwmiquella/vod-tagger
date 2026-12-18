@@ -39,6 +39,8 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 
 **Saving and sharing**
 - Tags save automatically in your browser (localStorage), per video.
+- Review history: every saved review in one list, with search, filters (status, game) and sorting (last edited, match date).
+- Export many reviews at once from the history: a dataset file (.json) with every field, or two linked tables, `reviews.csv` (one row per review) and `tags.csv` (one row per tag), ready for a spreadsheet or pandas.
 - Export a review as JSON (to re-import later), Markdown (readable, good for sending to a coach) or CSV (for spreadsheets).
 - Import a JSON review (from v1.0 or later), with a warning if it was made for a different video, and a choice to merge or replace. Import brings in tags only, not match details or completion status.
 
@@ -95,9 +97,16 @@ vod-tagger/
 ├── index.html          Page structure, icons and dialogs
 ├── styles.css          All styling (design tokens at the top)
 ├── review-core.js      Pure logic: formatting, sorting, filtering, validation, exports
+├── analytics/
+│   ├── review-model.js     Reads saved reviews (v1 and v2) into one shape; history filters
+│   ├── aggregation.js      Counts and distributions across tags and reviews
+│   └── dataset-export.js   Multi-review exports (dataset JSON, reviews.csv, tags.csv)
 ├── script.js           App state, DOM rendering and event handling
+├── docs/
+│   └── DATA_DICTIONARY.md  Every stored and exported field
 ├── tests/
-│   └── test.html       Browser-based unit tests for review-core.js
+│   ├── test.html           Browser-based unit tests for review-core.js
+│   └── analytics-test.html Unit tests for the analytics files
 ├── assets/screenshots/ README images
 └── README.md
 ```
@@ -178,7 +187,9 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 - Playback support depends on the browser. MP4 (H.264) and WebM work everywhere; MKV and HEVC depend on the browser and operating system. Unsupported files show an error message.
 - localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved**, and the review can still be exported.
 - Two tabs reviewing the same video at the same time will overwrite each other's saves.
-- Match details and tag details are saved and included in JSON exports, but not yet in Markdown or CSV exports.
+- Match details and tag details are saved and included in JSON exports and the multi-review exports, but not yet in the single-review Markdown or CSV exports.
+- A multi-review dataset file can't be imported yet; import works one review file at a time.
+- The history can't reopen a review by itself: load the same video file to continue one.
 - Categories are fixed in code (`CATEGORIES` in `review-core.js`); there is no UI for custom categories yet.
 - Desktop-first: the phone layout works, but keyboard shortcuts are the main way to use the app.
 

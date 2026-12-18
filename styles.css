@@ -1314,6 +1314,149 @@ kbd {
   font-size: 12px;
 }
 
+/* ---------- Review history ---------- */
+
+.recent-more {
+  margin-top: 8px;
+}
+
+.history-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+}
+
+.history-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
+.history-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.history-count,
+.history-problems,
+.history-empty {
+  margin: 0;
+  padding: 8px 16px 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.history-problems {
+  color: var(--warning);
+}
+
+.history-empty {
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.history-main,
+.history-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.history-side {
+  flex: none;
+  align-items: flex-end;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.history-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.history-meta,
+.history-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.history-file {
+  color: var(--text-faint);
+}
+
+.history-status.is-complete {
+  color: var(--success);
+}
+
+.history-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.history-note {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.menu-list-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+@media (max-width: 600px) {
+  .history-item {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .history-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+  }
+
+  .history-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .history-actions .menu > .btn {
+    width: 100%;
+  }
+}
+
 .shortcut-table {
   width: 100%;
   border-collapse: collapse;

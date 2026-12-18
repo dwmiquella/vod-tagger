@@ -206,6 +206,53 @@ const ReviewModel = (function () {
     return { reviews: [...byId.values()], problems };
   }
 
+  /* ---------- Review history: search, filter and sort ---------- */
+
+  /** True when the search text appears in the review's name or any text detail. */
+  function matchesQuery(review, query) {
+    const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+    if (needle === "") return true;
+    const haystack = [...TEXT_FIELDS.map((field) => review.metadata[field]), review.video ? review.video.name : null];
+    return haystack.some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
+  }
+
+  /**
+   * Reviews matching every filter given. status: "all", a review status, or
+   * "unknown" (not recorded). game: "all", a game name, or "none" (not set).
+   */
+  function filterReviews(reviews, { query = "", status = "all", game = "all" } = {}) {
+    return reviews.filter((review) => {
+      if (status === "unknown" ? review.status !== null : status !== "all" && review.status !== status) return false;
+      if (game === "none" ? review.metadata.game !== null : game !== "all" && review.metadata.game !== game) return false;
+      return matchesQuery(review, query);
+    });
+  }
+
+  /** Newest first; reviews without the date go last. */
+  function compareDesc(a, b) {
+    if (a === b) return 0;
+    if (a === null) return 1;
+    if (b === null) return -1;
+    return a < b ? 1 : -1;
+  }
+
+  /**
+   * A sorted copy. by: "updated" (last edited) or "matchDate" (when the match
+   * was played, then last edited).
+   */
+  function sortReviews(reviews, by = "updated") {
+    return [...reviews].sort((a, b) => {
+      const byMatch = by === "matchDate" ? compareDesc(a.metadata.matchDate, b.metadata.matchDate) : 0;
+      return byMatch || compareDesc(a.updatedAt, b.updatedAt);
+    });
+  }
+
+  /** Every game name used, once each, A to Z (for the history filter). */
+  function listGames(reviews) {
+    const games = new Set(reviews.map((review) => review.metadata.game).filter((game) => game !== null));
+    return [...games].sort((a, b) => a.localeCompare(b));
+  }
+
   return {
     SCHEMA_VERSION,
     SESSION_KEY_PREFIX,
@@ -218,5 +265,8 @@ const ReviewModel = (function () {
     createReview,
     buildRecord,
     loadAllReviews,
+    filterReviews,
+    sortReviews,
+    listGames,
   };
 })();

@@ -64,6 +64,20 @@ const dom = {
   completeBtn: document.getElementById("complete-btn"),
   recentReviews: document.getElementById("recent-reviews"),
   recentList: document.getElementById("recent-list"),
+  historyBtn: document.getElementById("history-btn"),
+  historyOpen: document.getElementById("history-open"),
+  historyDialog: document.getElementById("history-dialog"),
+  historyClose: document.getElementById("history-close"),
+  historySearch: document.getElementById("history-search"),
+  historyStatus: document.getElementById("history-status"),
+  historyGame: document.getElementById("history-game"),
+  historySort: document.getElementById("history-sort"),
+  historyCount: document.getElementById("history-count"),
+  historyProblems: document.getElementById("history-problems"),
+  historyList: document.getElementById("history-list"),
+  historyEmpty: document.getElementById("history-empty"),
+  historyExportBtn: document.getElementById("history-export-btn"),
+  historyExportMenu: document.getElementById("history-export-menu"),
   reviewOverview: document.getElementById("review-overview"),
   overviewStats: document.getElementById("overview-stats"),
   overviewList: document.getElementById("overview-list"),
@@ -160,6 +174,7 @@ const state = {
   lastDeleted: null,      // the most recently deleted tag, kept briefly for Undo
   lastJump: null,         // { tagTime, seekTime } from the most recent jump to a tag
   pendingImport: null,    // validated tags waiting for the user to choose merge or replace
+  history: { reviews: [], problems: [], shown: [] }, // saved reviews while the history dialog is open
   currentTagId: null,     // tag highlighted during playback
   settings: {
     leadIn: 0,            // seconds to start before a tag when jumping to it
@@ -765,30 +780,19 @@ function loadSession(videoId, video) {
   }
 }
 
-/** List saved sessions so the empty screen can remind the user what to reopen. */
-function listSavedSessions() {
+/**
+ * Every saved review in this browser, read through the review model (so v1
+ * and v2 records look the same). Unreadable entries are listed in problems.
+ */
+function loadSavedReviews() {
   if (!state.storageAvailable) {
-    return [];
+    return { reviews: [], problems: [] };
   }
-  const sessions = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key.startsWith(SESSION_KEY_PREFIX) || key.endsWith(":backup")) {
-      continue;
-    }
-    try {
-      const session = JSON.parse(localStorage.getItem(key));
-      sessions.push({
-        name: String(session.video.name),
-        tagCount: session.tags.length,
-        completed: session.status === "completed",
-        updatedAt: session.updatedAt || "",
-      });
-    } catch (error) {
-      // Skip unreadable entries here; loadSession() reports them when opened.
-    }
+  try {
+    return ReviewModel.loadAllReviews(localStorage);
+  } catch (error) {
+    return { reviews: [], problems: [] };
   }
-  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 function saveSettings() {
@@ -882,6 +886,10 @@ async function importReview(file) {
     return;
   }
 
+  if (DatasetExport.isDataset(data)) {
+    showBanner(`"${file.name}" holds several reviews. Import one review file (.json) at a time, exported from that review.`, "warning");
+    return;
+  }
   const result = validateReview(data);
   if (!result.ok) {
     showBanner(`Couldn't import "${file.name}": ${result.error}`);
@@ -1067,39 +1075,42 @@ function handleDetailChange(event) {
 }
 
 function renderRecentReviews() {
-  const sessions = listSavedSessions().slice(0, 5);
-  dom.recentReviews.hidden = sessions.length === 0;
+  const { reviews } = loadSavedReviews();
+  const recent = ReviewModel.sortReviews(reviews, "updated").slice(0, 5);
+  dom.recentReviews.hidden = reviews.length === 0;
   dom.recentList.replaceChildren(
-    ...sessions.map((session) => {
+    ...recent.map((review) => {
       const item = document.createElement("li");
-      let count = `${session.tagCount} ${session.tagCount === 1 ? "tag" : "tags"}`;
-      if (session.completed) {
+      let count = plural(review.tags.length, "tag");
+      if (review.status === "completed") {
         count += " · completed";
       }
-      item.append(createTextElement("span", "recent-name", session.name), createTextElement("span", "", count));
+      item.append(createTextElement("span", "recent-name", getReviewName(review)), createTextElement("span", "", count));
       return item;
     })
   );
-  renderReviewOverview();
+  dom.historyOpen.textContent = `All saved reviews (${reviews.length})`;
+  renderReviewOverview(reviews);
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** A review's name in lists: its title, else its video file name. */
+function getReviewName(review) {
+  if (review.metadata.title) return review.metadata.title;
+  return review.video ? review.video.name : "Unnamed review";
 }
 
 /** Totals across every saved review. Hidden until there are at least two to compare. */
-function renderReviewOverview() {
-  let reviews = [];
-  if (state.storageAvailable) {
-    try {
-      reviews = ReviewModel.loadAllReviews(localStorage).reviews;
-    } catch (error) {
-      reviews = [];
-    }
-  }
+function renderReviewOverview(reviews) {
   dom.reviewOverview.hidden = reviews.length < 2;
   if (reviews.length < 2) {
     return;
   }
 
   const totals = Aggregation.aggregateReviews(reviews);
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   dom.overviewStats.textContent = [
     plural(totals.reviewCount, "review"),
     plural(totals.evaluations.Mistake, "mistake"),
@@ -1118,6 +1129,126 @@ function renderReviewOverview() {
       return item;
     })
   );
+}
+
+/* ---------- Review history ---------- */
+
+function openHistory() {
+  const { reviews, problems } = loadSavedReviews();
+  state.history = { reviews, problems, shown: [] };
+
+  // Keep the chosen game if it still exists; otherwise show all games.
+  const chosenGame = dom.historyGame.value;
+  const games = ReviewModel.listGames(reviews);
+  dom.historyGame.replaceChildren(
+    new Option("Any game", "all"),
+    ...games.map((game) => new Option(game, game)),
+    new Option("Game not set", "none")
+  );
+  dom.historyGame.value = games.includes(chosenGame) || chosenGame === "none" ? chosenGame : "all";
+
+  renderHistory();
+  if (!dom.historyDialog.open) {
+    dom.historyDialog.showModal();
+  }
+  dom.historySearch.focus();
+}
+
+function renderHistory() {
+  const { reviews, problems } = state.history;
+  const filtered = ReviewModel.filterReviews(reviews, {
+    query: dom.historySearch.value,
+    status: dom.historyStatus.value,
+    game: dom.historyGame.value,
+  });
+  const shown = ReviewModel.sortReviews(filtered, dom.historySort.value);
+  state.history.shown = shown;
+
+  dom.historyList.replaceChildren(...shown.map(createHistoryItem));
+  dom.historyList.hidden = shown.length === 0;
+  dom.historyCount.textContent =
+    shown.length === reviews.length ? `${plural(reviews.length, "saved review")}` : `Showing ${shown.length} of ${plural(reviews.length, "saved review")}`;
+
+  dom.historyProblems.hidden = problems.length === 0;
+  dom.historyProblems.textContent =
+    problems.length === 1
+      ? "1 saved entry couldn't be read or was a duplicate, so it is left out."
+      : `${problems.length} saved entries couldn't be read or were duplicates, so they are left out.`;
+
+  dom.historyEmpty.hidden = shown.length > 0;
+  if (!state.storageAvailable) {
+    dom.historyEmpty.textContent = "This browser is blocking local storage, so no reviews are saved here.";
+  } else if (reviews.length === 0) {
+    dom.historyEmpty.textContent = "No saved reviews yet. Tag a video, fill in match details or mark it complete, and it appears here.";
+  } else {
+    dom.historyEmpty.textContent = "No reviews match these filters.";
+  }
+
+  dom.historyExportBtn.disabled = shown.length === 0;
+  dom.historyExportBtn.textContent = shown.length === reviews.length ? "Export all" : `Export ${shown.length} shown`;
+}
+
+function createHistoryItem(review) {
+  const item = document.createElement("li");
+  item.className = "history-item";
+
+  const main = document.createElement("div");
+  main.className = "history-main";
+  main.append(createTextElement("span", "history-name", getReviewName(review)));
+
+  const m = review.metadata;
+  const matchDate = m.matchDate ? formatDate(`${m.matchDate}T00:00:00Z`, "UTC") : null;
+  const details = [m.game, m.character, m.role, m.result, matchDate].filter((value) => value);
+  main.append(createTextElement("span", "history-meta", details.length > 0 ? details.join(" · ") : "No match details"));
+  if (m.title && review.video) {
+    main.append(createTextElement("span", "history-file", review.video.name));
+  }
+
+  const side = document.createElement("div");
+  side.className = "history-side";
+  const statusText = { completed: "Completed", in_progress: "In progress" }[review.status] || "Status not recorded";
+  const status = createTextElement("span", "history-status", statusText);
+  status.classList.toggle("is-complete", review.status === "completed");
+  const edited = review.updatedAt ? `Edited ${formatDate(review.updatedAt)}` : "Edit date unknown";
+  side.append(createTextElement("span", "", plural(review.tags.length, "tag")), status, createTextElement("span", "", edited));
+
+  item.append(main, side);
+  return item;
+}
+
+/** "Dec 17, 2026" in the user's locale. */
+function formatDate(isoText, timeZone) {
+  const date = new Date(isoText);
+  if (Number.isNaN(date.getTime())) {
+    return isoText;
+  }
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone });
+}
+
+/** Download the reviews currently shown in the history list. */
+function exportDataset(kind) {
+  const reviews = state.history.shown;
+  if (reviews.length === 0) {
+    return;
+  }
+  const now = new Date();
+  if (kind === "json") {
+    const dataset = DatasetExport.buildDataset(reviews, now.toISOString());
+    downloadFile(JSON.stringify(dataset, null, 2), DatasetExport.getDatasetFileName("dataset", "json", now), "application/json");
+  } else if (kind === "reviews") {
+    // The BOM helps Excel recognise the file as UTF-8.
+    downloadFile("\ufeff" + DatasetExport.toReviewsCsv(reviews), DatasetExport.getDatasetFileName("reviews", "csv", now), "text/csv");
+  } else if (kind === "tags") {
+    downloadFile("\ufeff" + DatasetExport.toTagsCsv(reviews), DatasetExport.getDatasetFileName("tags", "csv", now), "text/csv");
+  }
+}
+
+function toggleHistoryExportMenu(open) {
+  dom.historyExportMenu.hidden = !open;
+  dom.historyExportBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    dom.historyExportMenu.querySelector("button").focus();
+  }
 }
 
 function renderVideoInfo() {
@@ -1534,7 +1665,7 @@ function handleGlobalKeydown(event) {
     return;
   }
   // Dialogs close themselves on Escape; ignore other keys while one is open.
-  if (dom.helpDialog.open || dom.importDialog.open || isTypingTarget(event.target)) {
+  if (dom.helpDialog.open || dom.importDialog.open || dom.historyDialog.open || isTypingTarget(event.target)) {
     return;
   }
 
@@ -1871,6 +2002,44 @@ function setupImportExport() {
   });
 }
 
+function setupHistory() {
+  dom.historyBtn.addEventListener("click", openHistory);
+  dom.historyOpen.addEventListener("click", openHistory);
+  dom.historyClose.addEventListener("click", () => dom.historyDialog.close());
+  dom.historyDialog.addEventListener("close", () => {
+    toggleHistoryExportMenu(false);
+    state.history = { reviews: [], problems: [], shown: [] };
+  });
+  dom.historySearch.addEventListener("input", renderHistory);
+  for (const select of [dom.historyStatus, dom.historyGame, dom.historySort]) {
+    select.addEventListener("change", renderHistory);
+  }
+
+  dom.historyExportBtn.addEventListener("click", () => toggleHistoryExportMenu(dom.historyExportMenu.hidden));
+  dom.historyExportMenu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-dataset]");
+    if (item) {
+      exportDataset(item.dataset.dataset);
+      toggleHistoryExportMenu(false);
+      dom.historyExportBtn.focus();
+    }
+  });
+  // Escape closes just the menu, not the whole dialog.
+  dom.historyExportMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleHistoryExportMenu(false);
+      dom.historyExportBtn.focus();
+    }
+  });
+  dom.historyDialog.addEventListener("click", (event) => {
+    if (!dom.historyExportMenu.hidden && !event.target.closest(".menu")) {
+      toggleHistoryExportMenu(false);
+    }
+  });
+}
+
 function init() {
   state.storageAvailable = checkStorageAvailable();
   if (!state.storageAvailable) {
@@ -1890,6 +2059,7 @@ function init() {
   setupTimeline();
   setupSummary();
   setupReviewDetails();
+  setupHistory();
   renderVideoInfo();
   renderPlaybackState();
   renderTags();

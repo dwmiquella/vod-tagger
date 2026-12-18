@@ -41,6 +41,7 @@
     <div class="header-actions">
       <button type="button" id="complete-btn" class="btn btn-ghost btn-status" aria-pressed="false" hidden>Mark complete</button>
       <button type="button" id="change-video-btn" class="btn btn-ghost" hidden>Change video</button>
+      <button type="button" id="history-btn" class="btn btn-ghost">History</button>
       <button type="button" id="import-btn" class="btn btn-ghost" disabled>Import</button>
       <input type="file" id="import-input" class="visually-hidden" accept=".json,application/json" tabindex="-1" aria-hidden="true">
       <div class="menu">
@@ -81,6 +82,7 @@
           <div id="recent-reviews" class="recent-reviews" hidden>
             <p class="recent-title">Saved reviews in this browser. Select the same file again to continue:</p>
             <ul id="recent-list" class="recent-list"></ul>
+            <button type="button" id="history-open" class="btn btn-small recent-more">All saved reviews</button>
             <div id="review-overview" class="review-overview" hidden>
               <p class="recent-title">Across all saved reviews (only what you tagged):</p>
               <p id="overview-stats" class="overview-stats"></p>
@@ -336,6 +338,42 @@
     <p class="dialog-note">Shortcuts are ignored while you type in a text field.</p>
   </dialog>
 
+  <dialog id="history-dialog" class="dialog history-dialog" aria-labelledby="history-title">
+    <div class="dialog-head">
+      <h2 id="history-title" class="dialog-title">Review history</h2>
+      <button type="button" id="history-close" class="btn btn-ghost btn-small">Close</button>
+    </div>
+    <div class="history-controls">
+      <input type="search" id="history-search" class="input history-search" placeholder="Search titles, files and details" aria-label="Search reviews" maxlength="80">
+      <select id="history-status" class="select" aria-label="Filter by status">
+        <option value="all">Any status</option>
+        <option value="in_progress">In progress</option>
+        <option value="completed">Completed</option>
+        <option value="unknown">Status not recorded</option>
+      </select>
+      <select id="history-game" class="select" aria-label="Filter by game"></select>
+      <select id="history-sort" class="select" aria-label="Sort reviews">
+        <option value="updated">Last edited</option>
+        <option value="matchDate">Match date</option>
+      </select>
+    </div>
+    <p id="history-count" class="history-count" role="status"></p>
+    <p id="history-problems" class="history-problems" hidden></p>
+    <ul id="history-list" class="history-list" aria-label="Saved reviews"></ul>
+    <p id="history-empty" class="history-empty" hidden></p>
+    <div class="dialog-actions history-actions">
+      <p class="history-note">Reviews live in this browser. To continue one, load the same video file.</p>
+      <div class="menu">
+        <button type="button" id="history-export-btn" class="btn btn-primary" aria-haspopup="true" aria-expanded="false" aria-controls="history-export-menu">Export</button>
+        <div id="history-export-menu" class="menu-list menu-list-up" hidden>
+          <button type="button" class="menu-item" data-dataset="json">Dataset (.json)<span>Every field of the reviews shown</span></button>
+          <button type="button" class="menu-item" data-dataset="reviews">Reviews table (.csv)<span>One row per review</span></button>
+          <button type="button" class="menu-item" data-dataset="tags">Tags table (.csv)<span>One row per tag, with its review_id</span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
     <div class="dialog-head">
       <h2 id="import-title" class="dialog-title">Import review</h2>
@@ -358,6 +396,7 @@
 
   <script src="review-core.js"></script>
   <script src="analytics/review-model.js"></script>
+  <script src="analytics/dataset-export.js"></script>
   <script src="analytics/aggregation.js"></script>
   <script src="script.js"></script>
 </body>
