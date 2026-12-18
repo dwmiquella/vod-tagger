@@ -108,6 +108,7 @@ vod-tagger/
 │   ├── test.html           Browser-based unit tests for review-core.js
 │   └── analytics-test.html Unit tests for the analytics files
 ├── assets/screenshots/ README images
+├── CHANGELOG.md        What changed in each version
 └── README.md
 ```
 
