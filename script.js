@@ -19,7 +19,13 @@
 const {
   CATEGORIES,
   EVALUATIONS,
+  SEVERITIES,
+  CAUSES,
+  CONSEQUENCES,
+  withTagDetails,
   getCategoryColor,
+  categoryLabel,
+  evaluationLabel,
   formatTime,
   clampTime,
   createTag,
@@ -31,12 +37,11 @@ const {
   getMarkerPosition,
   groupMarkers,
   getVideoId,
-  buildReview,
-  sanitizeTags,
+  shouldKeepSession,
+  parseDuration,
   validateReview,
   videoMatches,
   mergeTags,
-  summarizeTags,
   countMistakesByInterval,
   toMarkdown,
   toCsv,
@@ -58,8 +63,27 @@ const dom = {
   dragOverlay: document.getElementById("drag-overlay"),
   fileName: document.getElementById("file-name"),
   saveStatus: document.getElementById("save-status"),
+  saveRetry: document.getElementById("save-retry"),
+  completeBtn: document.getElementById("complete-btn"),
   recentReviews: document.getElementById("recent-reviews"),
   recentList: document.getElementById("recent-list"),
+  historyBtn: document.getElementById("history-btn"),
+  historyOpen: document.getElementById("history-open"),
+  historyDialog: document.getElementById("history-dialog"),
+  historyClose: document.getElementById("history-close"),
+  historySearch: document.getElementById("history-search"),
+  historyStatus: document.getElementById("history-status"),
+  historyGame: document.getElementById("history-game"),
+  historySort: document.getElementById("history-sort"),
+  historyCount: document.getElementById("history-count"),
+  historyProblems: document.getElementById("history-problems"),
+  historyList: document.getElementById("history-list"),
+  historyEmpty: document.getElementById("history-empty"),
+  historyExportBtn: document.getElementById("history-export-btn"),
+  historyExportMenu: document.getElementById("history-export-menu"),
+  reviewOverview: document.getElementById("review-overview"),
+  overviewStats: document.getElementById("overview-stats"),
+  overviewList: document.getElementById("overview-list"),
   changeVideoBtn: document.getElementById("change-video-btn"),
   banner: document.getElementById("banner"),
   bannerText: document.getElementById("banner-text"),
@@ -95,6 +119,13 @@ const dom = {
   categoryOptions: document.getElementById("category-options"),
   evaluationOptions: document.getElementById("evaluation-options"),
   noteInput: document.getElementById("note-input"),
+  editorDetails: document.getElementById("editor-details"),
+  editorDetailsHint: document.getElementById("editor-details-hint"),
+  severityOptions: document.getElementById("severity-options"),
+  causeInput: document.getElementById("cause-input"),
+  consequenceInput: document.getElementById("consequence-input"),
+  causeSuggestions: document.getElementById("cause-suggestions"),
+  consequenceSuggestions: document.getElementById("consequence-suggestions"),
   editorCancel: document.getElementById("editor-cancel"),
   tagList: document.getElementById("tags"),
   tagCount: document.getElementById("tag-count"),
@@ -115,6 +146,9 @@ const dom = {
   timelineMarkers: document.getElementById("timeline-markers"),
   timelineTooltip: document.getElementById("timeline-tooltip"),
   summaryPanel: document.getElementById("summary-panel"),
+  detailsPanel: document.getElementById("details-panel"),
+  detailsForm: document.getElementById("details-form"),
+  detailsHint: document.getElementById("details-hint"),
   statTotal: document.getElementById("stat-total"),
   statMistakes: document.getElementById("stat-mistakes"),
   statGood: document.getElementById("stat-good"),
@@ -130,17 +164,21 @@ const dom = {
 const state = {
   video: null,            // { name, size, lastModified, duration } of the loaded file
   videoId: null,          // key for this video's saved session (see getVideoId)
-  storageAvailable: true, // false if the browser blocks localStorage
+  storageAvailable: true, // false if the browser blocks localStorage (it can't even be read)
   saveError: null,        // message from the last failed save, if any
+  pendingBackup: null,    // unreadable saved text that couldn't be backed up yet; it must not be overwritten
   objectUrl: null,        // temporary blob: URL for the current file (never saved)
   isVideoReady: false,    // true once metadata has loaded and the video can be played
   isFixingDuration: false,
+  review: null,           // the loaded review (schema version 2); its tags and status live in state.tags and state.status
   tags: [],               // always kept sorted by timestamp
+  status: null,           // "in_progress", "completed", or null for older reviews where it was never recorded
   filters: { search: "", category: "all", evaluation: "all" },
   editor: null,           // { mode, tagId, timestamp, wasPlaying, returnFocus } while the editor is open
   lastDeleted: null,      // the most recently deleted tag, kept briefly for Undo
   lastJump: null,         // { tagTime, seekTime } from the most recent jump to a tag
   pendingImport: null,    // validated tags waiting for the user to choose merge or replace
+  history: { reviews: [], problems: [], shown: [] }, // saved reviews while the history dialog is open
   currentTagId: null,     // tag highlighted during playback
   settings: {
     leadIn: 0,            // seconds to start before a tag when jumping to it
@@ -148,6 +186,7 @@ const state = {
     midStartMinutes: 15,  // review intervals for the summary (League defaults)
     lateStartMinutes: 25,
     summaryOpen: false,
+    detailsOpen: false,
     lastCategory: "Other",
     lastEvaluation: "Neutral",
   },
@@ -188,8 +227,11 @@ function loadVideo(file) {
   state.lastJump = null;
   state.lastDeleted = null;
   // Replace (never merge) the tag list, so tags from different videos can't mix.
-  state.tags = loadSession(state.videoId);
-  state.saveError = null;
+  state.pendingBackup = null;
+  state.review = loadSession(state.videoId, state.video);
+  state.tags = sortTags(state.review.tags);
+  state.status = state.review.status;
+  state.saveError = state.pendingBackup === null ? null : "The unreadable saved review for this video couldn't be backed up, so nothing is saved until it can be.";
 
   dom.dropZone.hidden = true;
   dom.loading.hidden = false;
@@ -200,8 +242,12 @@ function loadVideo(file) {
   renderPlaybackState();
   renderTags();
   renderSaveStatus();
+  renderReviewStatus();
+  renderReviewDetails();
   if (state.tags.length > 0) {
     showToast(`Restored ${state.tags.length} saved ${state.tags.length === 1 ? "tag" : "tags"} for this video.`);
+  } else if (state.status === "completed") {
+    showToast("This review is marked complete with no tags.");
   }
 }
 
@@ -219,7 +265,11 @@ function unloadVideo() {
   state.videoId = null;
   state.isVideoReady = false;
   state.isFixingDuration = false;
+  state.pendingBackup = null;
+  state.saveError = null;
+  state.review = null;
   state.tags = [];
+  state.status = null;
   player.removeAttribute("src");
   player.load();
   releaseObjectUrl();
@@ -231,6 +281,8 @@ function unloadVideo() {
   renderPlaybackState();
   renderTags();
   renderSaveStatus();
+  renderReviewStatus();
+  renderReviewDetails();
   renderRecentReviews();
 }
 
@@ -258,12 +310,11 @@ function markVideoReady() {
   if (!state.video) {
     return;
   }
+  // The detected length is kept in memory only. Opening a review never
+  // writes to storage (a v1.0 record stays exactly as it was); the length is
+  // saved with the next real change, and exports already use it.
   state.video.duration = player.duration;
   state.isVideoReady = true;
-  // Store the duration alongside saved tags (used by exports).
-  if (state.tags.length > 0) {
-    saveSession();
-  }
   dom.loading.hidden = true;
   renderVideoInfo();
   renderPlaybackState();
@@ -371,7 +422,7 @@ function editTag(tagId) {
   openEditor({ mode: "edit", tagId: tag.id, ...tag });
 }
 
-function openEditor({ mode, tagId = null, timestamp, category, evaluation, note }) {
+function openEditor({ mode, tagId = null, timestamp, category, evaluation, note, severity = "", cause = "", consequence = "" }) {
   // If the editor is already open (e.g. editing another tag), discard that first.
   if (state.editor) {
     closeEditor({ restorePlayback: false });
@@ -392,6 +443,12 @@ function openEditor({ mode, tagId = null, timestamp, category, evaluation, note 
   setCheckedRadio("category", category);
   setCheckedRadio("evaluation", evaluation);
   dom.noteInput.value = note;
+  setCheckedRadio("severity", severity);
+  dom.causeInput.value = cause;
+  dom.consequenceInput.value = consequence;
+  // Collapsed for quick tagging; open when the tag already has details to show.
+  dom.editorDetails.open = Boolean(severity || cause || consequence);
+  renderEditorDetailsHint();
   dom.editor.hidden = false;
   dom.noteInput.focus();
 }
@@ -402,20 +459,24 @@ function saveEditor() {
   if (!editor) {
     return;
   }
+  // A tag being edited keeps an unknown (null) category or evaluation unless
+  // the user picks one; only a new tag falls back to Other / Neutral.
+  const existing = editor.mode === "edit" ? state.tags.find((t) => t.id === editor.tagId) : null;
   const values = {
-    category: getCheckedRadio("category") || "Other",
-    evaluation: getCheckedRadio("evaluation") || "Neutral",
+    category: getCheckedRadio("category") || (existing ? existing.category : "Other"),
+    evaluation: getCheckedRadio("evaluation") || (existing ? existing.evaluation : "Neutral"),
     note: dom.noteInput.value,
   };
+  const details = readEditorDetails();
   // Remember the choices so the next quick tag starts with them.
-  state.settings.lastCategory = values.category;
-  state.settings.lastEvaluation = values.evaluation;
+  if (values.category !== null) state.settings.lastCategory = values.category;
+  if (values.evaluation !== null) state.settings.lastEvaluation = values.evaluation;
   saveSettings();
 
   if (editor.mode === "create") {
-    addTag(createTag({ timestamp: editor.timestamp, ...values }));
+    addTag(withTagDetails(createTag({ timestamp: editor.timestamp, ...values }), details));
   } else {
-    updateTag(editor.tagId, values);
+    updateTag(editor.tagId, values, details);
   }
   closeEditor({ restorePlayback: true });
 }
@@ -443,7 +504,29 @@ function closeEditor({ restorePlayback }) {
   }
 }
 
+function readEditorDetails() {
+  return {
+    severity: getCheckedRadio("severity") || "",
+    cause: dom.causeInput.value,
+    consequence: dom.consequenceInput.value,
+  };
+}
+
+/** Show what's set on the closed Details section, so nothing filled in is hidden. */
+function renderEditorDetailsHint() {
+  const { severity, cause, consequence } = readEditorDetails();
+  const parts = [severity, cause.trim(), consequence.trim()].filter((part) => part);
+  dom.editorDetailsHint.textContent = parts.length > 0 ? parts.join(" · ") : "optional";
+}
+
+/** Check the chip with this value. With null (not recorded), no chip is checked. */
 function setCheckedRadio(name, value) {
+  if (value === null) {
+    for (const radio of dom.editor.querySelectorAll(`input[name="${name}"]`)) {
+      radio.checked = false;
+    }
+    return;
+  }
   const radio = dom.editor.querySelector(`input[name="${name}"][value="${CSS.escape(value)}"]`);
   if (radio) {
     radio.checked = true;
@@ -463,9 +546,22 @@ function buildEditorOptions() {
   for (const evaluation of EVALUATIONS) {
     dom.evaluationOptions.append(createChip("evaluation", evaluation, null));
   }
+  // "None" has an empty value, so a severity can be cleared again.
+  dom.severityOptions.append(createChip("severity", "", null, "None"));
+  for (const severity of SEVERITIES) {
+    dom.severityOptions.append(createChip("severity", severity, null));
+  }
+  dom.causeSuggestions.append(...CAUSES.map(createSuggestion));
+  dom.consequenceSuggestions.append(...CONSEQUENCES.map(createSuggestion));
 }
 
-function createChip(name, value, color) {
+function createSuggestion(value) {
+  const option = document.createElement("option");
+  option.value = value;
+  return option;
+}
+
+function createChip(name, value, color, text = value) {
   const label = document.createElement("label");
   label.className = "chip";
   const input = document.createElement("input");
@@ -477,7 +573,7 @@ function createChip(name, value, color) {
     label.style.setProperty("--chip-color", color);
     label.append(createCategoryDot(color));
   }
-  label.append(value);
+  label.append(text);
   return label;
 }
 
@@ -497,10 +593,12 @@ function addTag(tag) {
   setTags([...state.tags, tag]);
 }
 
-function updateTag(tagId, changes) {
+function updateTag(tagId, changes, details) {
   setTags(
     state.tags.map((tag) =>
-      tag.id === tagId ? { ...tag, ...changes, note: changes.note.trim(), updatedAt: new Date().toISOString() } : tag
+      tag.id === tagId
+        ? withTagDetails({ ...tag, ...changes, note: changes.note.trim(), updatedAt: new Date().toISOString() }, details)
+        : tag
     )
   );
 }
@@ -535,6 +633,28 @@ function clearAllTags() {
   if (confirmed) {
     state.lastDeleted = null;
     setTags([]);
+  }
+}
+
+/**
+ * Mark the review as finished, or reopen it. Completing a review with no
+ * tags is how a clean game gets recorded instead of disappearing.
+ */
+function toggleReviewStatus() {
+  if (!state.video) {
+    return;
+  }
+  state.status = state.status === "completed" ? "in_progress" : "completed";
+  const saved = saveSession();
+  renderReviewStatus();
+  if (!saved) {
+    // Never claim a save that didn't happen. The change is kept in this tab.
+    const action = state.status === "completed" ? "Marked complete" : "Reopened";
+    showToast(`${action}, but not saved: ${describeSaveProblem()} Export the review (.json) to keep it.`, { duration: 10000 });
+  } else if (state.status === "completed") {
+    showToast(state.tags.length === 0 ? "Marked complete: saved as a review with nothing tagged." : "Review marked complete.");
+  } else {
+    showToast(shouldKeepCurrentReview() ? "Review reopened." : "Reopened. A review with no tags or match details is only kept once it's completed.");
   }
 }
 
@@ -583,98 +703,159 @@ function jumpToAdjacentTag(direction) {
 
 /**
  * Some browsers (or privacy settings) block localStorage entirely, and
- * even reading the property can throw. Test once at startup.
+ * even reading the property can throw. Test once at startup, by reading
+ * only: storage that is full can still be read, so saved reviews must stay
+ * visible. Writes are checked when they happen (see saveSession), so full
+ * storage is reported by the save that fails, and Retry works as soon as
+ * space is freed, without reloading.
  */
 function checkStorageAvailable() {
   try {
-    const testKey = "vod-tagger:test";
-    localStorage.setItem(testKey, "1");
-    localStorage.removeItem(testKey);
+    localStorage.getItem(SETTINGS_KEY);
     return true;
   } catch (error) {
     return false;
   }
 }
 
-/** Save the current video's tags. Only metadata and tags are stored, never the video. */
-function saveSession() {
+function shouldKeepCurrentReview() {
+  return shouldKeepSession(state.tags, state.status, ReviewModel.hasMetadata(state.review.metadata));
+}
+
+/** The loaded review as a schema version 2 record, ready to save or export. */
+function buildCurrentRecord() {
+  return ReviewModel.buildRecord(state.review, { video: state.video, tags: state.tags, status: state.status });
+}
+
+/**
+ * Save the current video's review as a schema version 2 record. Only file
+ * details, review details and tags are stored, never the video. A review
+ * saved by v1.0 is rewritten as version 2 the first time it's saved again.
+ * `isChange: false` is for saves the user didn't cause (retrying a failed
+ * save), which must not move updatedAt, the time of the last real change.
+ *
+ * Returns true when storage now holds the review (or no longer holds an
+ * unused one), false when it couldn't be updated; state.saveError says why.
+ */
+function saveSession({ isChange = true } = {}) {
   if (!state.videoId || !state.storageAvailable) {
     renderSaveStatus();
-    return;
+    return false;
   }
   const key = SESSION_KEY_PREFIX + state.videoId;
+  const keep = shouldKeepCurrentReview();
+  if (keep && isChange) {
+    state.review = { ...state.review, updatedAt: new Date().toISOString() };
+  }
   try {
-    if (state.tags.length === 0) {
-      localStorage.removeItem(key); // nothing to keep; don't leave empty sessions around
+    // Saved data that couldn't be read is replaced only once a backup copy of it exists.
+    if (state.pendingBackup !== null) {
+      try {
+        localStorage.setItem(`${key}:backup`, state.pendingBackup);
+      } catch (error) {
+        throw new Error(`The unreadable saved review for this video couldn't be backed up (${describeStorageError(error)}), so it hasn't been replaced.`);
+      }
+      state.pendingBackup = null;
+    }
+    if (!keep) {
+      localStorage.removeItem(key); // opened but never used; don't leave empty sessions around
     } else {
-      const session = { ...buildReview(state.video, state.tags), updatedAt: new Date().toISOString() };
-      localStorage.setItem(key, JSON.stringify(session));
+      const record = buildCurrentRecord();
+      localStorage.setItem(key, JSON.stringify(record));
+      state.review = { ...state.review, video: record.video };
     }
     state.saveError = null;
   } catch (error) {
     // Most likely QuotaExceededError (storage full). The app keeps working;
-    // the tags just live in memory until they're exported.
-    state.saveError = error.name === "QuotaExceededError" ? "Browser storage is full." : error.message;
+    // the review lives in memory until a retry succeeds or it's exported.
+    state.saveError = describeStorageError(error);
   }
   renderSaveStatus();
+  return state.saveError === null;
 }
 
-/** Read the saved tags for a video. Bad data is reported, never allowed to crash the app. */
-function loadSession(videoId) {
+function describeStorageError(error) {
+  return error.name === "QuotaExceededError" ? "Browser storage is full." : error.message;
+}
+
+/** Why the review isn't in storage right now, for messages. */
+function describeSaveProblem() {
+  return state.storageAvailable ? state.saveError : "This browser is blocking local storage.";
+}
+
+/** The header's Retry button: try the failed save again without changing anything. */
+function retrySave() {
+  if (saveSession({ isChange: false })) {
+    showToast("Saved in browser.");
+  } else {
+    showToast(`Still not saved: ${describeSaveProblem()} Export the review (.json) to keep it.`, { duration: 10000 });
+  }
+}
+
+/**
+ * Read the saved review for a video, upgraded to schema version 2 in memory.
+ * Bad data is reported, never allowed to crash the app. A video with nothing
+ * saved gets a new review that starts in progress; a review saved by v1.0
+ * keeps a null status, because whether it was finished was never recorded.
+ */
+function loadSession(videoId, video) {
+  const fresh = () => ReviewModel.createReview(video, new Date().toISOString());
   if (!state.storageAvailable) {
-    return [];
+    return fresh();
   }
   const key = SESSION_KEY_PREFIX + videoId;
   let raw = null;
   try {
     raw = localStorage.getItem(key);
     if (raw === null) {
-      return [];
+      return fresh();
     }
-    const session = JSON.parse(raw);
-    if (!session || !Array.isArray(session.tags)) {
-      throw new Error("missing tag list");
+    // A v1.0 review has no id of its own; its video id is unique, so it becomes the review id.
+    const result = ReviewModel.normalizeReview(JSON.parse(raw), videoId);
+    if (!result.ok) {
+      throw new Error(result.error);
     }
-    const { tags, skipped } = sanitizeTags(session.tags);
+    const skipped = result.skippedTags;
     if (skipped > 0) {
       showBanner(`${skipped} saved ${skipped === 1 ? "tag was" : "tags were"} damaged and couldn't be restored.`, "warning");
     }
-    return tags;
+    return result.review;
   } catch (error) {
+    if (raw === null) {
+      // Storage itself couldn't be read: there is nothing to back up.
+      showBanner("Saved tags for this video couldn't be read, so this review starts empty.", "warning");
+      return fresh();
+    }
     // Keep a copy of the unreadable data before it gets overwritten by new saves.
     try {
       localStorage.setItem(`${key}:backup`, raw);
+      showBanner("Saved tags for this video couldn't be read, so this review starts empty. A backup copy was kept in browser storage.", "warning");
     } catch (backupError) {
-      // Nothing more we can do; continue with an empty review.
+      // Without a backup, the unreadable entry is the only copy: saveSession
+      // won't replace it until a backup has been made.
+      state.pendingBackup = raw;
+      showBanner(
+        "Saved tags for this video couldn't be read, so this review starts empty. A backup copy couldn't be made, so the unreadable entry is left untouched and new work isn't saved until it can be backed up. Use Retry, or export your review to keep it.",
+        "warning"
+      );
     }
-    showBanner("Saved tags for this video couldn't be read, so this review starts empty. A backup copy was kept in browser storage.", "warning");
-    return [];
+    return fresh();
   }
 }
 
-/** List saved sessions so the empty screen can remind the user what to reopen. */
-function listSavedSessions() {
+/**
+ * Every saved review in this browser, read through the review model (so v1
+ * and v2 records look the same). Unreadable entries are listed in problems.
+ */
+function loadSavedReviews() {
   if (!state.storageAvailable) {
-    return [];
+    return { reviews: [], problems: [] };
   }
-  const sessions = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key.startsWith(SESSION_KEY_PREFIX) || key.endsWith(":backup")) {
-      continue;
-    }
-    try {
-      const session = JSON.parse(localStorage.getItem(key));
-      sessions.push({
-        name: String(session.video.name),
-        tagCount: session.tags.length,
-        updatedAt: session.updatedAt || "",
-      });
-    } catch (error) {
-      // Skip unreadable entries here; loadSession() reports them when opened.
-    }
+  try {
+    return ReviewModel.loadAllReviews(localStorage);
+  } catch (error) {
+    return { reviews: [], problems: [] };
   }
-  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 function saveSettings() {
@@ -704,6 +885,7 @@ function loadSettings() {
       state.settings.lateStartMinutes = saved.lateStartMinutes;
     }
     if (typeof saved.summaryOpen === "boolean") state.settings.summaryOpen = saved.summaryOpen;
+    if (typeof saved.detailsOpen === "boolean") state.settings.detailsOpen = saved.detailsOpen;
   } catch (error) {
     // Malformed settings: keep the defaults.
   }
@@ -727,11 +909,24 @@ function downloadFile(content, fileName, mimeType) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * A review can be exported when it has tags or is otherwise worth keeping
+ * (completed, or with match details). That export is also the way to keep
+ * a review that couldn't be saved in the browser.
+ */
+function canExportReview() {
+  return state.video !== null && state.review !== null && (state.tags.length > 0 || shouldKeepCurrentReview());
+}
+
+function renderExportAvailability() {
+  dom.exportBtn.disabled = !canExportReview();
+}
+
 function exportReview(format) {
-  if (!state.video || state.tags.length === 0) {
+  if (!canExportReview()) {
     return;
   }
-  const review = { ...buildReview(state.video, state.tags), exportedAt: new Date().toISOString() };
+  const review = { ...buildCurrentRecord(), exportedAt: new Date().toISOString() };
   const name = state.video.name;
 
   if (format === "json") {
@@ -740,7 +935,7 @@ function exportReview(format) {
     downloadFile(toMarkdown(review), getExportFileName(name, "md"), "text/markdown");
   } else if (format === "csv") {
     // The BOM helps Excel recognise the file as UTF-8 (for accented names, etc.).
-    downloadFile("﻿" + toCsv(review), getExportFileName(name, "csv"), "text/csv");
+    downloadFile("\ufeff" + toCsv(review), getExportFileName(name, "csv"), "text/csv");
   }
 }
 
@@ -767,6 +962,10 @@ async function importReview(file) {
     return;
   }
 
+  if (DatasetExport.isDataset(data)) {
+    showBanner(`"${file.name}" holds several reviews. Import one review file (.json) at a time, exported from that review.`, "warning");
+    return;
+  }
   const result = validateReview(data);
   if (!result.ok) {
     showBanner(`Couldn't import "${file.name}": ${result.error}`);
@@ -819,14 +1018,22 @@ function finishImport(mode) {
     showToast(`Replaced with ${pending.tags.length} imported tags.`);
     return;
   }
-  const { tags, added, duplicates } = mergeTags(state.tags, pending.tags);
+  const { tags, added, duplicates, conflicts } = mergeTags(state.tags, pending.tags);
+  // Same id, different content: the same tag was edited somewhere else. The
+  // version in this review is kept, and the user is told.
+  const conflictText =
+    conflicts > 0
+      ? ` ${conflicts} ${conflicts === 1 ? "tag has the same id as a tag" : "tags have the same id as tags"} in this review but different content; this review's version was kept.`
+      : "";
   if (added === 0) {
-    showToast("Nothing new to import: every tag is already in this review.");
+    showToast(conflicts > 0 ? `Nothing imported.${conflictText}` : "Nothing new to import: every tag is already in this review.", {
+      duration: conflicts > 0 ? 10000 : 5000,
+    });
     return;
   }
   setTags(tags);
   const skippedText = duplicates > 0 ? ` (${duplicates} duplicates skipped)` : "";
-  showToast(`Imported ${added} ${added === 1 ? "tag" : "tags"}${skippedText}.`);
+  showToast(`Imported ${added} ${added === 1 ? "tag" : "tags"}${skippedText}.${conflictText}`, { duration: conflicts > 0 ? 10000 : 5000 });
 }
 
 function toggleExportMenu(open) {
@@ -857,19 +1064,279 @@ function renderSaveStatus() {
     status.textContent = "Saved in browser";
     status.title = "Tags are saved automatically in this browser's local storage.";
   }
+  // Retrying only helps when storage works at all (e.g. after freeing space).
+  dom.saveRetry.hidden = state.video === null || !state.storageAvailable || !state.saveError;
+}
+
+function renderReviewStatus() {
+  const button = dom.completeBtn;
+  const completed = state.status === "completed";
+  button.hidden = state.video === null;
+  button.setAttribute("aria-pressed", String(completed));
+  button.classList.toggle("is-complete", completed);
+  button.textContent = completed ? "Completed" : "Mark complete";
+  button.title = completed
+    ? "This review is finished. Click to reopen it."
+    : "Mark this review as finished. A finished review is kept even with no tags.";
+  renderExportAvailability();
+}
+
+const DETAIL_FIELDS = ["title", "game", "matchDate", "result", "gameplayDuration", "character", "role", "gameMode", "map", "patch", "sessionId", "sessionGameNumber", "practiceGoal"];
+
+/** Fill the match details form from the review, and summarize it on the closed panel. */
+function renderReviewDetails() {
+  dom.detailsPanel.hidden = state.video === null;
+  const metadata = state.review ? state.review.metadata : {};
+  for (const field of DETAIL_FIELDS) {
+    const input = dom.detailsForm.elements[field];
+    const value = metadata[field] ?? null;
+    input.classList.remove("is-invalid");
+    input.setCustomValidity("");
+    if (value === null) {
+      input.value = "";
+    } else if (field === "gameplayDuration") {
+      input.value = formatTime(value);
+    } else {
+      input.value = String(value);
+    }
+  }
+  const filled = DETAIL_FIELDS.filter((field) => (metadata[field] ?? null) !== null).length;
+  const preview = [metadata.game, metadata.character, metadata.result].filter((value) => value);
+  dom.detailsHint.textContent = filled === 0 ? "none yet" : preview.length > 0 ? preview.join(" · ") : `${filled} filled`;
+  renderExportAvailability();
+}
+
+/**
+ * Read one form field. Returns { ok: true, value } with null for blank, or
+ * { ok: false, message } when the text can't be used as typed.
+ */
+function readDetailField(input) {
+  const field = input.name;
+  const text = input.value.trim();
+  if (field === "gameplayDuration") {
+    const seconds = parseDuration(text);
+    return Number.isNaN(seconds) ? { ok: false, message: "Use minutes:seconds (32:15), hours:minutes:seconds, or whole minutes." } : { ok: true, value: seconds };
+  }
+  if (field === "sessionGameNumber") {
+    if (input.validity.badInput) {
+      return { ok: false, message: "Use a whole number, 1 or more." };
+    }
+    if (text === "") {
+      return { ok: true, value: null };
+    }
+    const number = Number(text);
+    return Number.isInteger(number) && number >= 1 ? { ok: true, value: number } : { ok: false, message: "Use a whole number, 1 or more." };
+  }
+  if (field === "matchDate") {
+    if (input.validity.badInput || (text !== "" && ReviewModel.cleanDate(text) === null)) {
+      return { ok: false, message: "That isn't a real date." };
+    }
+    return { ok: true, value: text === "" ? null : text };
+  }
+  // Text fields and the result: the model trims them and stores blanks as null.
+  return { ok: true, value: input.value };
+}
+
+/** Save one edited match detail. Invalid input is left on screen to fix, not saved. */
+function handleDetailChange(event) {
+  const input = event.target;
+  if (!state.review || !DETAIL_FIELDS.includes(input.name)) {
+    return;
+  }
+  const result = readDetailField(input);
+  if (!result.ok) {
+    input.classList.add("is-invalid");
+    input.setCustomValidity(result.message);
+    input.reportValidity();
+    return;
+  }
+  input.classList.remove("is-invalid");
+  input.setCustomValidity("");
+  const metadata = ReviewModel.cleanMetadata({ ...state.review.metadata, [input.name]: result.value });
+  if (JSON.stringify(metadata) === JSON.stringify(state.review.metadata)) {
+    renderReviewDetails(); // e.g. only spaces were added: show the cleaned value, no save
+    return;
+  }
+  state.review = { ...state.review, metadata };
+  saveSession();
+  renderReviewDetails();
 }
 
 function renderRecentReviews() {
-  const sessions = listSavedSessions().slice(0, 5);
-  dom.recentReviews.hidden = sessions.length === 0;
+  const { reviews } = loadSavedReviews();
+  const recent = ReviewModel.sortReviews(reviews, "updated").slice(0, 5);
+  dom.recentReviews.hidden = reviews.length === 0;
   dom.recentList.replaceChildren(
-    ...sessions.map((session) => {
+    ...recent.map((review) => {
       const item = document.createElement("li");
-      const count = `${session.tagCount} ${session.tagCount === 1 ? "tag" : "tags"}`;
-      item.append(createTextElement("span", "recent-name", session.name), createTextElement("span", "", count));
+      let count = plural(review.tags.length, "tag");
+      if (review.status === "completed") {
+        count += " · completed";
+      }
+      item.append(createTextElement("span", "recent-name", getReviewName(review)), createTextElement("span", "", count));
       return item;
     })
   );
+  dom.historyOpen.textContent = `All saved reviews (${reviews.length})`;
+  renderReviewOverview(reviews);
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** A review's name in lists: its title, else its video file name. */
+function getReviewName(review) {
+  if (review.metadata.title) return review.metadata.title;
+  return review.video ? review.video.name : "Unnamed review";
+}
+
+/** Totals across every saved review. Hidden until there are at least two to compare. */
+function renderReviewOverview(reviews) {
+  dom.reviewOverview.hidden = reviews.length < 2;
+  if (reviews.length < 2) {
+    return;
+  }
+
+  const totals = Aggregation.aggregateReviews(reviews);
+  dom.overviewStats.textContent = [
+    plural(totals.reviewCount, "review"),
+    plural(totals.evaluations.Mistake, "mistake"),
+    `${totals.reviewsWithoutMistakes} with no mistakes tagged`,
+  ].join(" · ");
+
+  // Most common mistake areas: in how many reviews each one shows up.
+  const rows = Aggregation.calculateCategoryPrevalence(reviews, "Mistake").slice(0, 3);
+  dom.overviewList.replaceChildren(
+    ...rows.map((row) => {
+      const item = document.createElement("li");
+      item.append(
+        createTextElement("span", "recent-name", `${row.category} mistakes`),
+        createTextElement("span", "", `in ${row.reviewsWithCategory} of ${totals.reviewCount} reviews`)
+      );
+      return item;
+    })
+  );
+}
+
+/* ---------- Review history ---------- */
+
+function openHistory() {
+  const { reviews, problems } = loadSavedReviews();
+  state.history = { reviews, problems, shown: [] };
+
+  // Keep the chosen game if it still exists; otherwise show all games.
+  const chosenGame = dom.historyGame.value;
+  const games = ReviewModel.listGames(reviews);
+  dom.historyGame.replaceChildren(
+    new Option("Any game", "all"),
+    ...games.map((game) => new Option(game, game)),
+    new Option("Game not set", "none")
+  );
+  dom.historyGame.value = games.includes(chosenGame) || chosenGame === "none" ? chosenGame : "all";
+
+  renderHistory();
+  if (!dom.historyDialog.open) {
+    dom.historyDialog.showModal();
+  }
+  dom.historySearch.focus();
+}
+
+function renderHistory() {
+  const { reviews, problems } = state.history;
+  const filtered = ReviewModel.filterReviews(reviews, {
+    query: dom.historySearch.value,
+    status: dom.historyStatus.value,
+    game: dom.historyGame.value,
+  });
+  const shown = ReviewModel.sortReviews(filtered, dom.historySort.value);
+  state.history.shown = shown;
+
+  dom.historyList.replaceChildren(...shown.map(createHistoryItem));
+  dom.historyList.hidden = shown.length === 0;
+  dom.historyCount.textContent =
+    shown.length === reviews.length ? `${plural(reviews.length, "saved review")}` : `Showing ${shown.length} of ${plural(reviews.length, "saved review")}`;
+
+  dom.historyProblems.hidden = problems.length === 0;
+  dom.historyProblems.textContent =
+    problems.length === 1
+      ? "1 saved entry couldn't be read or was a duplicate, so it is left out."
+      : `${problems.length} saved entries couldn't be read or were duplicates, so they are left out.`;
+
+  dom.historyEmpty.hidden = shown.length > 0;
+  if (!state.storageAvailable) {
+    dom.historyEmpty.textContent = "This browser is blocking local storage, so no reviews are saved here.";
+  } else if (reviews.length === 0) {
+    dom.historyEmpty.textContent = "No saved reviews yet. Tag a video, fill in match details or mark it complete, and it appears here.";
+  } else {
+    dom.historyEmpty.textContent = "No reviews match these filters.";
+  }
+
+  dom.historyExportBtn.disabled = shown.length === 0;
+  dom.historyExportBtn.textContent = shown.length === reviews.length ? "Export all" : `Export ${shown.length} shown`;
+}
+
+function createHistoryItem(review) {
+  const item = document.createElement("li");
+  item.className = "history-item";
+
+  const main = document.createElement("div");
+  main.className = "history-main";
+  main.append(createTextElement("span", "history-name", getReviewName(review)));
+
+  const m = review.metadata;
+  const matchDate = m.matchDate ? formatDate(`${m.matchDate}T00:00:00Z`, "UTC") : null;
+  const details = [m.game, m.character, m.role, m.result, matchDate].filter((value) => value);
+  main.append(createTextElement("span", "history-meta", details.length > 0 ? details.join(" · ") : "No match details"));
+  if (m.title && review.video) {
+    main.append(createTextElement("span", "history-file", review.video.name));
+  }
+
+  const side = document.createElement("div");
+  side.className = "history-side";
+  const statusText = { completed: "Completed", in_progress: "In progress" }[review.status] || "Status not recorded";
+  const status = createTextElement("span", "history-status", statusText);
+  status.classList.toggle("is-complete", review.status === "completed");
+  const edited = review.updatedAt ? `Edited ${formatDate(review.updatedAt)}` : "Edit date unknown";
+  side.append(createTextElement("span", "", plural(review.tags.length, "tag")), status, createTextElement("span", "", edited));
+
+  item.append(main, side);
+  return item;
+}
+
+/** "Dec 17, 2026" in the user's locale. */
+function formatDate(isoText, timeZone) {
+  const date = new Date(isoText);
+  if (Number.isNaN(date.getTime())) {
+    return isoText;
+  }
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone });
+}
+
+/** Download the reviews currently shown in the history list. */
+function exportDataset(kind) {
+  const reviews = state.history.shown;
+  if (reviews.length === 0) {
+    return;
+  }
+  const now = new Date();
+  if (kind === "json") {
+    const dataset = DatasetExport.buildDataset(reviews, now.toISOString());
+    downloadFile(JSON.stringify(dataset, null, 2), DatasetExport.getDatasetFileName("dataset", "json", now), "application/json");
+  } else if (kind === "reviews") {
+    // The BOM helps Excel recognise the file as UTF-8.
+    downloadFile("\ufeff" + DatasetExport.toReviewsCsv(reviews), DatasetExport.getDatasetFileName("reviews", "csv", now), "text/csv");
+  } else if (kind === "tags") {
+    downloadFile("\ufeff" + DatasetExport.toTagsCsv(reviews), DatasetExport.getDatasetFileName("tags", "csv", now), "text/csv");
+  }
+}
+
+function toggleHistoryExportMenu(open) {
+  dom.historyExportMenu.hidden = !open;
+  dom.historyExportBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    dom.historyExportMenu.querySelector("button").focus();
+  }
 }
 
 function renderVideoInfo() {
@@ -925,7 +1392,7 @@ function renderTags() {
   dom.tagCount.textContent =
     visibleTags.length === total ? `${total} ${noun}` : `${visibleTags.length} of ${total} ${noun}`;
   dom.clearTagsBtn.disabled = total === 0;
-  dom.exportBtn.disabled = total === 0;
+  renderExportAvailability();
   dom.importBtn.disabled = state.video === null;
 
   renderEmptyState(visibleTags.length, total);
@@ -959,25 +1426,33 @@ function createTagElement(tag) {
   main.type = "button";
   main.className = "tag-main";
   main.dataset.action = "seek";
+  const detailText = formatTagDetails(tag);
+  const categoryText = categoryLabel(tag.category);
+  const evaluationText = evaluationLabel(tag.evaluation);
   main.setAttribute(
     "aria-label",
-    `Jump to ${formatTime(tag.timestamp)}, ${tag.category}, ${tag.evaluation}${tag.note ? `: ${tag.note}` : ""}`
+    `Jump to ${formatTime(tag.timestamp)}, ${categoryText}, ${evaluationText}${detailText ? `, ${detailText}` : ""}${tag.note ? `: ${tag.note}` : ""}`
   );
 
   const line = document.createElement("span");
   line.className = "tag-line";
 
   const time = createTextElement("span", "tag-time mono", formatTime(tag.timestamp));
-  const category = createTextElement("span", "tag-category", tag.category);
+  const category = createTextElement("span", "tag-category", categoryText);
+  category.classList.toggle("is-unknown", tag.category === null);
   category.prepend(createCategoryDot(getCategoryColor(tag.category)));
-  const evaluation = createTextElement("span", `eval-badge ${evaluationClass(tag.evaluation)}`, tag.evaluation);
+  const evaluation = createTextElement("span", `eval-badge ${evaluationClass(tag.evaluation)}`, evaluationText);
   line.append(time, category, evaluation);
 
   const note = createTextElement("span", "tag-note", tag.note || "No note");
   if (!tag.note) {
     note.classList.add("is-empty");
   }
-  main.append(line, note);
+  main.append(line);
+  if (detailText) {
+    main.append(createTextElement("span", "tag-details", detailText));
+  }
+  main.append(note);
 
   const actions = document.createElement("div");
   actions.className = "tag-actions";
@@ -988,6 +1463,15 @@ function createTagElement(tag) {
 
   item.append(main, actions);
   return item;
+}
+
+/** "Major · cause: Overextension · led to: Death", or "" for a tag without details. */
+function formatTagDetails(tag) {
+  const parts = [];
+  if (tag.severity) parts.push(tag.severity);
+  if (tag.cause) parts.push(`cause: ${tag.cause}`);
+  if (tag.consequence) parts.push(`led to: ${tag.consequence}`);
+  return parts.join(" · ");
 }
 
 function createTextElement(tagName, className, text) {
@@ -1016,8 +1500,11 @@ function createIconButton(action, iconId, label) {
   return button;
 }
 
-/** "Good Play" -> "eval-good-play" */
+/** "Good Play" -> "eval-good-play"; not recorded (null) -> "eval-unknown" */
 function evaluationClass(evaluation) {
+  if (evaluation === null) {
+    return "eval-unknown";
+  }
   return `eval-${evaluation.toLowerCase().replace(/\s+/g, "-")}`;
 }
 
@@ -1073,7 +1560,7 @@ function createMarkerElement(group) {
   const first = group.tags[0];
   if (group.tags.length === 1) {
     marker.style.setProperty("--marker-color", getCategoryColor(first.category));
-    marker.setAttribute("aria-label", `Jump to tag at ${formatTime(first.timestamp)}, ${first.category}`);
+    marker.setAttribute("aria-label", `Jump to tag at ${formatTime(first.timestamp)}, ${categoryLabel(first.category)}`);
   } else {
     marker.classList.add("is-group");
     marker.textContent = String(group.tags.length);
@@ -1097,7 +1584,7 @@ function showTimelineTooltip(marker) {
   const maxRows = 3;
   const rows = tags.slice(0, maxRows).map((tag) => {
     const row = createTextElement("div", "tooltip-row", "");
-    const head = createTextElement("span", "tooltip-head", ` · ${tag.category} · ${tag.evaluation}`);
+    const head = createTextElement("span", "tooltip-head", ` · ${categoryLabel(tag.category)} · ${evaluationLabel(tag.evaluation)}`);
     head.prepend(createTextElement("span", "mono", formatTime(tag.timestamp)));
     row.append(head);
     if (tag.note) {
@@ -1130,16 +1617,22 @@ function renderSummary() {
   if (state.video === null) {
     return;
   }
-  const summary = summarizeTags(state.tags);
-  dom.statTotal.textContent = summary.total;
-  dom.statMistakes.textContent = summary.mistakes;
-  dom.statGood.textContent = summary.goodPlays;
-  dom.statTopCategory.textContent = summary.isTopCategoryTied ? "Tied" : summary.mostFrequentCategory || "–";
+  const counts = Aggregation.countEvaluations(state.tags);
+  dom.statTotal.textContent = state.tags.length;
+  dom.statMistakes.textContent = counts.Mistake;
+  dom.statGood.textContent = counts["Good Play"];
 
-  // Category bars, largest first.
-  const categoryRows = Object.entries(summary.byCategory)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => ({ label: name, count, color: getCategoryColor(name) }));
+  // Already sorted: largest first, ties A to Z.
+  const distribution = Aggregation.calculateCategoryDistribution(state.tags);
+  const isTied = distribution.length > 1 && distribution[1].count === distribution[0].count;
+  dom.statTopCategory.textContent = distribution.length === 0 ? "–" : isTied ? "Tied" : distribution[0].category;
+
+  const categoryRows = distribution.map((row) => ({
+    label: row.category,
+    count: row.count,
+    share: row.share,
+    color: getCategoryColor(row.category),
+  }));
   renderBars(dom.categoryBars, categoryRows, "No tags yet.");
 
   const { midStartMinutes, lateStartMinutes } = state.settings;
@@ -1158,7 +1651,10 @@ function renderSummary() {
   );
 }
 
-/** Simple horizontal bars: each width is the count relative to the largest count. */
+/**
+ * Simple horizontal bars: each width is the count relative to the largest count.
+ * Rows with a `share` (0 to 1) also show it as a percentage.
+ */
 function renderBars(container, rows, emptyText) {
   if (rows.length === 0 && emptyText) {
     container.replaceChildren(createTextElement("p", "bars-empty", emptyText));
@@ -1177,6 +1673,10 @@ function renderBars(container, rows, emptyText) {
       fill.style.setProperty("--bar-color", row.color);
       track.append(fill);
       element.append(createTextElement("span", "", row.label), track, createTextElement("span", "bar-count mono", row.count));
+      if (typeof row.share === "number") {
+        element.classList.add("has-share");
+        element.append(createTextElement("span", "bar-share mono", `${Math.round(row.share * 100)}%`));
+      }
       return element;
     })
   );
@@ -1259,7 +1759,7 @@ function handleGlobalKeydown(event) {
     return;
   }
   // Dialogs close themselves on Escape; ignore other keys while one is open.
-  if (dom.helpDialog.open || dom.importDialog.open || isTypingTarget(event.target)) {
+  if (dom.helpDialog.open || dom.importDialog.open || dom.historyDialog.open || isTypingTarget(event.target)) {
     return;
   }
 
@@ -1335,7 +1835,7 @@ function openHelp() {
 
 function handleEditorKeydown(event) {
   // Enter saves; Shift+Enter inserts a new line in the note.
-  if (event.key === "Enter" && !event.shiftKey && event.target.tagName !== "BUTTON") {
+  if (event.key === "Enter" && !event.shiftKey && event.target.tagName !== "BUTTON" && event.target.tagName !== "SUMMARY") {
     event.preventDefault();
     saveEditor();
   }
@@ -1447,6 +1947,16 @@ function setupTimeline() {
   new ResizeObserver(() => renderTimeline()).observe(dom.timelineTrack);
 }
 
+function setupReviewDetails() {
+  dom.detailsPanel.addEventListener("toggle", () => {
+    state.settings.detailsOpen = dom.detailsPanel.open;
+    saveSettings();
+  });
+  dom.detailsForm.addEventListener("change", handleDetailChange);
+  // Enter in a field saves it (via change) instead of submitting the page.
+  dom.detailsForm.addEventListener("submit", (event) => event.preventDefault());
+}
+
 function setupSummary() {
   dom.summaryPanel.addEventListener("toggle", () => {
     state.settings.summaryOpen = dom.summaryPanel.open;
@@ -1480,6 +1990,8 @@ function setupTagging() {
     saveEditor();
   });
   dom.editor.addEventListener("keydown", handleEditorKeydown);
+  dom.editor.addEventListener("input", renderEditorDetailsHint);
+  dom.editor.addEventListener("change", renderEditorDetailsHint);
   dom.editorCancel.addEventListener("click", () => closeEditor({ restorePlayback: true }));
 
   dom.leadInSelect.addEventListener("change", () => {
@@ -1543,9 +2055,12 @@ function applySettings() {
   dom.midStartInput.value = state.settings.midStartMinutes;
   dom.lateStartInput.value = state.settings.lateStartMinutes;
   dom.summaryPanel.open = state.settings.summaryOpen;
+  dom.detailsPanel.open = state.settings.detailsOpen;
 }
 
 function setupImportExport() {
+  dom.completeBtn.addEventListener("click", toggleReviewStatus);
+  dom.saveRetry.addEventListener("click", retrySave);
   dom.importBtn.addEventListener("click", () => dom.importInput.click());
   dom.importInput.addEventListener("change", () => {
     importReview(dom.importInput.files[0]);
@@ -1582,6 +2097,44 @@ function setupImportExport() {
   });
 }
 
+function setupHistory() {
+  dom.historyBtn.addEventListener("click", openHistory);
+  dom.historyOpen.addEventListener("click", openHistory);
+  dom.historyClose.addEventListener("click", () => dom.historyDialog.close());
+  dom.historyDialog.addEventListener("close", () => {
+    toggleHistoryExportMenu(false);
+    state.history = { reviews: [], problems: [], shown: [] };
+  });
+  dom.historySearch.addEventListener("input", renderHistory);
+  for (const select of [dom.historyStatus, dom.historyGame, dom.historySort]) {
+    select.addEventListener("change", renderHistory);
+  }
+
+  dom.historyExportBtn.addEventListener("click", () => toggleHistoryExportMenu(dom.historyExportMenu.hidden));
+  dom.historyExportMenu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-dataset]");
+    if (item) {
+      exportDataset(item.dataset.dataset);
+      toggleHistoryExportMenu(false);
+      dom.historyExportBtn.focus();
+    }
+  });
+  // Escape closes just the menu, not the whole dialog.
+  dom.historyExportMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleHistoryExportMenu(false);
+      dom.historyExportBtn.focus();
+    }
+  });
+  dom.historyDialog.addEventListener("click", (event) => {
+    if (!dom.historyExportMenu.hidden && !event.target.closest(".menu")) {
+      toggleHistoryExportMenu(false);
+    }
+  });
+}
+
 function init() {
   state.storageAvailable = checkStorageAvailable();
   if (!state.storageAvailable) {
@@ -1600,6 +2153,8 @@ function init() {
   setupImportExport();
   setupTimeline();
   setupSummary();
+  setupReviewDetails();
+  setupHistory();
   renderVideoInfo();
   renderPlaybackState();
   renderTags();

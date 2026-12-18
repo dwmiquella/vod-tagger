@@ -39,7 +39,10 @@
     </div>
     <span id="save-status" class="save-status" role="status" hidden></span>
     <div class="header-actions">
+      <button type="button" id="save-retry" class="btn btn-ghost" title="Try saving to this browser again" hidden>Retry save</button>
+      <button type="button" id="complete-btn" class="btn btn-ghost btn-status" aria-pressed="false" hidden>Mark complete</button>
       <button type="button" id="change-video-btn" class="btn btn-ghost" hidden>Change video</button>
+      <button type="button" id="history-btn" class="btn btn-ghost">History</button>
       <button type="button" id="import-btn" class="btn btn-ghost" disabled>Import</button>
       <input type="file" id="import-input" class="visually-hidden" accept=".json,application/json" tabindex="-1" aria-hidden="true">
       <div class="menu">
@@ -80,6 +83,12 @@
           <div id="recent-reviews" class="recent-reviews" hidden>
             <p class="recent-title">Saved reviews in this browser. Select the same file again to continue:</p>
             <ul id="recent-list" class="recent-list"></ul>
+            <button type="button" id="history-open" class="btn btn-small recent-more">All saved reviews</button>
+            <div id="review-overview" class="review-overview" hidden>
+              <p class="recent-title">Across all saved reviews (only what you tagged):</p>
+              <p id="overview-stats" class="overview-stats"></p>
+              <ul id="overview-list" class="recent-list"></ul>
+            </div>
           </div>
         </div>
 
@@ -98,6 +107,25 @@
           </fieldset>
           <label for="note-input" class="visually-hidden">Note (optional)</label>
           <textarea id="note-input" class="note-input" rows="2" maxlength="2000" placeholder="Note (optional)"></textarea>
+          <details id="editor-details" class="editor-details">
+            <summary class="editor-details-toggle">Details <span id="editor-details-hint" class="details-hint">optional</span></summary>
+            <div class="editor-details-body">
+              <fieldset class="chip-group">
+                <legend class="chip-legend">Severity</legend>
+                <div id="severity-options" class="chips"></div>
+              </fieldset>
+              <div class="editor-details-fields">
+                <label class="field">Cause
+                  <input type="text" id="cause-input" class="input" maxlength="60" list="cause-suggestions" autocomplete="off" placeholder="Pick or type">
+                </label>
+                <label class="field">Consequence
+                  <input type="text" id="consequence-input" class="input" maxlength="60" list="consequence-suggestions" autocomplete="off" placeholder="Pick or type">
+                </label>
+              </div>
+              <datalist id="cause-suggestions"></datalist>
+              <datalist id="consequence-suggestions"></datalist>
+            </div>
+          </details>
           <div class="editor-actions">
             <span class="editor-hint"><kbd>Enter</kbd> save <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Esc</kbd> cancel</span>
             <button type="button" id="editor-cancel" class="btn btn-ghost btn-small">Cancel</button>
@@ -167,6 +195,65 @@
           Add Tag <kbd>T</kbd>
         </button>
       </div>
+
+      <details id="details-panel" class="summary-panel details-panel" hidden>
+        <summary class="summary-toggle">Match details <span id="details-hint" class="details-hint"></span></summary>
+        <form id="details-form" class="summary-body details-form" novalidate>
+          <p class="summary-note details-intro">All optional. Leave blank anything you don't know: blank fields are saved as unknown, never guessed.</p>
+          <div class="details-grid">
+            <label class="field field-wide">Title
+              <input type="text" name="title" class="input" maxlength="80" autocomplete="off" placeholder="e.g. Ranked game 3">
+            </label>
+            <label class="field">Game
+              <input type="text" name="game" class="input" maxlength="80" list="game-suggestions" autocomplete="off">
+            </label>
+            <label class="field">Match date
+              <input type="date" name="matchDate" class="input">
+            </label>
+            <label class="field">Result
+              <select name="result" class="select">
+                <option value="">Unknown</option>
+                <option value="Win">Win</option>
+                <option value="Loss">Loss</option>
+                <option value="Remake">Remake</option>
+              </select>
+            </label>
+            <label class="field">Match length
+              <input type="text" name="gameplayDuration" class="input" inputmode="numeric" autocomplete="off" placeholder="mm:ss, e.g. 32:15">
+            </label>
+            <label class="field">Character
+              <input type="text" name="character" class="input" maxlength="80" autocomplete="off" placeholder="Champion, agent…">
+            </label>
+            <label class="field">Role
+              <input type="text" name="role" class="input" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">Game mode
+              <input type="text" name="gameMode" class="input" maxlength="80" autocomplete="off" placeholder="e.g. Ranked">
+            </label>
+            <label class="field">Map
+              <input type="text" name="map" class="input" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">Patch
+              <input type="text" name="patch" class="input" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">Session
+              <input type="text" name="sessionId" class="input" maxlength="80" autocomplete="off" placeholder="e.g. Saturday scrims">
+            </label>
+            <label class="field">Game # in session
+              <input type="number" name="sessionGameNumber" class="input" min="1" step="1">
+            </label>
+            <label class="field field-wide">Practice goal
+              <input type="text" name="practiceGoal" class="input" maxlength="200" autocomplete="off" placeholder="What you were working on this game">
+            </label>
+          </div>
+          <datalist id="game-suggestions">
+            <option value="League of Legends">
+            <option value="Valorant">
+            <option value="Rocket League">
+            <option value="Fortnite">
+          </datalist>
+        </form>
+      </details>
 
       <details id="summary-panel" class="summary-panel" hidden>
         <summary class="summary-toggle">Review summary</summary>
@@ -252,6 +339,42 @@
     <p class="dialog-note">Shortcuts are ignored while you type in a text field.</p>
   </dialog>
 
+  <dialog id="history-dialog" class="dialog history-dialog" aria-labelledby="history-title">
+    <div class="dialog-head">
+      <h2 id="history-title" class="dialog-title">Review history</h2>
+      <button type="button" id="history-close" class="btn btn-ghost btn-small">Close</button>
+    </div>
+    <div class="history-controls">
+      <input type="search" id="history-search" class="input history-search" placeholder="Search titles, files and details" aria-label="Search reviews" maxlength="80">
+      <select id="history-status" class="select" aria-label="Filter by status">
+        <option value="all">Any status</option>
+        <option value="in_progress">In progress</option>
+        <option value="completed">Completed</option>
+        <option value="unknown">Status not recorded</option>
+      </select>
+      <select id="history-game" class="select" aria-label="Filter by game"></select>
+      <select id="history-sort" class="select" aria-label="Sort reviews">
+        <option value="updated">Last edited</option>
+        <option value="matchDate">Match date</option>
+      </select>
+    </div>
+    <p id="history-count" class="history-count" role="status"></p>
+    <p id="history-problems" class="history-problems" hidden></p>
+    <ul id="history-list" class="history-list" aria-label="Saved reviews"></ul>
+    <p id="history-empty" class="history-empty" hidden></p>
+    <div class="dialog-actions history-actions">
+      <p class="history-note">Reviews live in this browser. To continue one, load the same video file.</p>
+      <div class="menu">
+        <button type="button" id="history-export-btn" class="btn btn-primary" aria-haspopup="true" aria-expanded="false" aria-controls="history-export-menu">Export</button>
+        <div id="history-export-menu" class="menu-list menu-list-up" hidden>
+          <button type="button" class="menu-item" data-dataset="json">Dataset (.json)<span>Every field of the reviews shown</span></button>
+          <button type="button" class="menu-item" data-dataset="reviews">Reviews table (.csv)<span>One row per review</span></button>
+          <button type="button" class="menu-item" data-dataset="tags">Tags table (.csv)<span>One row per tag, with its review_id</span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
     <div class="dialog-head">
       <h2 id="import-title" class="dialog-title">Import review</h2>
@@ -273,6 +396,9 @@
   </div>
 
   <script src="review-core.js"></script>
+  <script src="analytics/review-model.js"></script>
+  <script src="analytics/dataset-export.js"></script>
+  <script src="analytics/aggregation.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

@@ -163,6 +163,15 @@ kbd {
   color: var(--text);
 }
 
+.btn-status.is-complete {
+  border-color: var(--border);
+  color: var(--success);
+}
+
+.btn-status.is-complete::before {
+  content: "\2713";
+}
+
 .btn-icon {
   width: 32px;
   padding: 0;
@@ -373,10 +382,14 @@ kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* "safe" scrolls instead of cutting off the top when the content is taller
+     than the box. Browsers without it fall back to plain centring. */
   justify-content: center;
+  justify-content: safe center;
   gap: 8px;
   margin: 14px;
   padding: 24px;
+  overflow-y: auto;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
   background: var(--panel);
@@ -451,6 +464,16 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
+}
+
+.review-overview {
+  margin-top: 12px;
+}
+
+.overview-stats {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 12px;
 }
 
 .stage-overlay,
@@ -919,6 +942,15 @@ kbd {
   color: var(--text);
 }
 
+.bar-row.has-share {
+  grid-template-columns: 130px 1fr 28px 36px;
+}
+
+.bar-share {
+  text-align: right;
+  color: var(--text-faint);
+}
+
 .bars-empty {
   margin: 0;
   color: var(--text-faint);
@@ -945,6 +977,90 @@ kbd {
   margin: 10px 0 0;
   color: var(--text-faint);
   font-size: 12px;
+}
+
+/* ---------- Tag details (inside the editor) ---------- */
+
+.editor-details {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.editor-details-toggle {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.editor-details-toggle::marker {
+  color: var(--text-faint);
+}
+
+.editor-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.editor-details-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.tag-details {
+  display: block;
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Match details ---------- */
+
+.details-hint {
+  margin-left: 6px;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.details-intro {
+  margin: 8px 0 12px;
+}
+
+.details-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.field .input,
+.field .select {
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+}
+
+.field-wide {
+  grid-column: span 2;
+}
+
+.field .input:invalid,
+.field .input.is-invalid {
+  border-color: var(--danger);
 }
 
 /* ---------- Sidebar ---------- */
@@ -1099,6 +1215,19 @@ kbd {
   color: #b0b6c2;
 }
 
+/* Not recorded in an imported file: outlined, so it can't be mistaken for Neutral. */
+.eval-unknown {
+  border: 1px dashed var(--text-muted);
+  color: var(--text-muted);
+  font-weight: 500;
+  font-style: italic;
+  line-height: 16px;
+}
+
+.tag-category.is-unknown {
+  font-style: italic;
+}
+
 .tag-note {
   display: block;
   margin: 4px 0 0;
@@ -1198,6 +1327,149 @@ kbd {
   font-size: 12px;
 }
 
+/* ---------- Review history ---------- */
+
+.recent-more {
+  margin-top: 8px;
+}
+
+.history-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+}
+
+.history-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
+.history-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.history-count,
+.history-problems,
+.history-empty {
+  margin: 0;
+  padding: 8px 16px 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.history-problems {
+  color: var(--warning);
+}
+
+.history-empty {
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.history-main,
+.history-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.history-side {
+  flex: none;
+  align-items: flex-end;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.history-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.history-meta,
+.history-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.history-file {
+  color: var(--text-faint);
+}
+
+.history-status.is-complete {
+  color: var(--success);
+}
+
+.history-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.history-note {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.menu-list-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+@media (max-width: 600px) {
+  .history-item {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .history-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+  }
+
+  .history-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .history-actions .menu > .btn {
+    width: 100%;
+  }
+}
+
 .shortcut-table {
   width: 100%;
   border-collapse: collapse;
@@ -1266,6 +1538,10 @@ kbd {
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1100px) {
+  .details-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .summary-columns {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -1283,13 +1559,6 @@ kbd {
     max-height: none;
   }
 
-  .header-file {
-    padding-left: 12px;
-  }
-}
-
-/* Phones */
-@media (max-width: 600px) {
   .app-header {
     flex-wrap: wrap;
     height: auto;
@@ -1304,6 +1573,17 @@ kbd {
     border-left: 0;
   }
 
+  /* Too many buttons for one line beside the brand and file name: give them their own row. */
+  .header-actions {
+    order: 4;
+    width: 100%;
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+}
+
+/* Phones */
+@media (max-width: 600px) {
   .workspace {
     padding: 10px;
     gap: 10px;
@@ -1358,6 +1638,10 @@ kbd {
 
   .bar-row {
     grid-template-columns: 110px 1fr 24px;
+  }
+
+  .bar-row.has-share {
+    grid-template-columns: 110px 1fr 24px 36px;
   }
 
   .tag-actions {

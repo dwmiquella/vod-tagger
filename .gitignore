@@ -13,6 +13,17 @@
 *-review.json
 *-review.md
 *-review.csv
+vod-tagger-dataset-*.json
+vod-tagger-reviews-*.csv
+vod-tagger-tags-*.csv
+
+# Secrets and local environments
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+.ipynb_checkpoints/
 
 # Temporary files
 *.tmp

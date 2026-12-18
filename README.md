@@ -26,6 +26,9 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 - Pick a category (Mechanics, Macro, Vision, Positioning, Decision Making, Objectives, Laning, Teamfight, Communication, Other) and an evaluation (Mistake, Good Play, Neutral), and optionally write a note.
 - **Enter** saves, **Esc** cancels, and playback resumes if it was playing. A note is optional, so a tag can be saved in one keystroke.
 - The editor remembers the last category and evaluation you used.
+- Optional tag details, collapsed by default so quick tagging stays one keystroke: severity (Minor, Moderate, Major, Critical), a cause and a consequence. Cause and consequence suggest common values but accept your own text.
+- Optional, collapsible match details: title, game, match date, result, match length, character, role, game mode, map, patch, session and game number, and a practice goal. Anything left blank is stored as unknown, never guessed.
+- Mark a review complete. A completed review is kept even with no tags, so a clean game still counts.
 
 **Managing tags**
 - Chronological tag list with click-to-seek, edit, delete with **Undo**, and clear all.
@@ -36,8 +39,10 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 
 **Saving and sharing**
 - Tags save automatically in your browser (localStorage), per video.
+- Review history: every saved review in one list, with search, filters (status, game) and sorting (last edited, match date).
+- Export many reviews at once from the history: a dataset file (.json) with every field, or two linked tables, `reviews.csv` (one row per review) and `tags.csv` (one row per tag), ready for a spreadsheet or pandas.
 - Export a review as JSON (to re-import later), Markdown (readable, good for sending to a coach) or CSV (for spreadsheets).
-- Import a JSON review, with a warning if it was made for a different video, and a choice to merge or replace.
+- Import a JSON review (from v1.0 or later), with a warning if it was made for a different video, and a choice to merge or replace. Import brings in tags only, not match details or completion status.
 
 **Summary**
 - Collapsible review summary: totals, most tagged category, tags per category, and mistakes per review interval (early / mid / late, with adjustable boundaries).
@@ -92,10 +97,18 @@ vod-tagger/
 ├── index.html          Page structure, icons and dialogs
 ├── styles.css          All styling (design tokens at the top)
 ├── review-core.js      Pure logic: formatting, sorting, filtering, validation, exports
+├── analytics/
+│   ├── review-model.js     Reads saved reviews (v1 and v2) into one shape; history filters
+│   ├── aggregation.js      Counts and distributions across tags and reviews
+│   └── dataset-export.js   Multi-review exports (dataset JSON, reviews.csv, tags.csv)
 ├── script.js           App state, DOM rendering and event handling
+├── docs/
+│   └── DATA_DICTIONARY.md  Every stored and exported field
 ├── tests/
-│   └── test.html       Browser-based unit tests for review-core.js
+│   ├── test.html           Browser-based unit tests for review-core.js
+│   └── analytics-test.html Unit tests for the analytics files
 ├── assets/screenshots/ README images
+├── CHANGELOG.md        What changed in each version
 └── README.md
 ```
 
@@ -120,18 +133,24 @@ The timestamp is never rounded. `formatTime(872.412)` shows `14:32`, but seeking
 
 All app data lives in one `state` object in `script.js` (current video, tags, filters, editor state, settings). Every change to the tag list goes through one function, `setTags()`, which sorts the tags, saves them and re-renders. Rendering functions only read from `state`.
 
-The exported JSON file wraps the tags with the video's metadata:
+The exported JSON file wraps the tags with the video's details and the review's own fields (schema version 2):
 
 ```json
 {
-  "version": 1,
+  "schemaVersion": 2,
+  "id": "3f1c9a2e-…",
   "video": { "name": "ranked_game.mp4", "size": 123456789, "lastModified": 1797273000000, "duration": 1842.52 },
-  "exportedAt": "2026-12-14T18:30:00.000Z",
-  "tags": []
+  "metadata": { "game": null, "matchDate": null, "result": null, "…": null },
+  "status": "completed",
+  "reviewedSeconds": null,
+  "tags": [],
+  "createdAt": "2026-12-14T18:02:11.000Z",
+  "updatedAt": "2026-12-14T18:30:00.000Z",
+  "exportedAt": "2026-12-14T18:30:05.000Z"
 }
 ```
 
-The same structure (without `exportedAt`) is what gets saved in localStorage.
+The same structure (without `exportedAt`) is what gets saved in localStorage. `null` means "not recorded", never zero. Files exported by v1.0 (`"version": 1`) can still be imported. Every field is described in [docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md).
 
 ## How local video works
 
@@ -155,7 +174,7 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 
 - **No framework.** The app is small enough that plain DOM code stays readable, and it made me learn how the browser actually works (events, rendering, storage) instead of a framework's abstractions.
 - **Rendering with `textContent`, never `innerHTML` for user data.** Notes can come from imported files written by someone else. Building elements with `createElement` and `textContent` means a note like `<img src=x onerror=alert(1)>` is shown as text and never executed.
-- **Validate everything that comes from storage or a file.** `sanitizeTag()` copies only known fields, checks their types, and drops invalid entries. Damaged saved data shows a warning (and a backup copy is kept) instead of crashing the app.
+- **Validate everything that comes from storage or a file.** `sanitizeTag()` copies only known fields, checks their types, and drops invalid entries. A value that is missing or invalid stays unknown (`null`) instead of being filled in with a default. Damaged saved data shows a warning instead of crashing the app, and a backup copy is kept; if storage won't take the copy, the warning says so and the damaged entry isn't overwritten.
 - **Event delegation.** The tag list has one click listener for every tag, so re-rendering the list doesn't need listeners to be re-attached.
 - **Fullscreen the stage, not the `<video>`.** The tag editor sits on top of the video. Fullscreening the container keeps the editor visible, so you can tag without leaving fullscreen.
 - **Classic scripts instead of ES modules.** Modules don't load from `file://` URLs, and I wanted the app to work by just opening `index.html`. To avoid a pile of globals, `review-core.js` exposes a single `VodCore` object.
@@ -167,8 +186,11 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 - After a refresh, the video file has to be selected again (browsers don't allow pages to reopen local files on their own).
 - The video identifier can collide or change, as described above.
 - Playback support depends on the browser. MP4 (H.264) and WebM work everywhere; MKV and HEVC depend on the browser and operating system. Unsupported files show an error message.
-- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved**, and the review can still be exported.
+- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working: saved reviews can still be opened, listed and exported, a change that can't be saved shows **Not saved** with a **Retry save** button that works as soon as space is freed (no reload needed), and the review can still be exported as JSON (even one with no tags).
 - Two tabs reviewing the same video at the same time will overwrite each other's saves.
+- Match details and tag details are saved and included in JSON exports and the multi-review exports, but not yet in the single-review Markdown or CSV exports.
+- A multi-review dataset file can't be imported yet; import works one review file at a time.
+- The history can't reopen a review by itself: load the same video file to continue one.
 - Categories are fixed in code (`CATEGORIES` in `review-core.js`); there is no UI for custom categories yet.
 - Desktop-first: the phone layout works, but keyboard shortcuts are the main way to use the app.
 
@@ -176,7 +198,11 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 
 ### Automated tests
 
-Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs 54 unit tests against `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
+Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs the unit tests for `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
+
+`tests/analytics-test.html` works the same way for the analytics files: reading v1.0 and v1.5 reviews, the aggregation functions, review history filters and the multi-review exports.
+
+`tests/regression-test.html` holds regression tests for bugs found in the v1.5.0 review (tag edit times, unknown tag values, import duplicates, invalid timestamps). `tests/app-regression-test.html` runs the app itself in a frame, with an in-memory storage and a short clip it records on the spot, to test opening v1.0 reviews without rewriting them, what happens when saving fails, and invalid timestamps. Run it on a disposable local origin (for example a port you don't use for real reviews) or in a fresh browser profile. Apart from the storage-full tests, it switches the app to in-memory storage only after the app has started, so startup reads any reviews saved on that origin (without changing them). The storage-full tests fill the origin's real browser storage before the app starts, using test keys only, and remove them afterwards; until then, other tabs on the same origin can't save. It needs `http://` (browsers don't allow it from `file://`) and takes about a minute.
 
 Covered: time formatting (including the cases from the spec, such as `59.9 → 00:59` and `3661 → 1:01:01`), tag creation and sorting, duplicate timestamps, previous/next tag navigation, video identifiers, filtering and search, timeline marker positions and grouping, import validation, merging and duplicate detection, summary counts, and Markdown/CSV output including escaping.
 
@@ -203,9 +229,15 @@ These were checked in Chromium using short synthetic WebM clips recorded in the 
 
 - Custom categories and game presets (for example Valorant or Rocket League), stored with each review.
 - Adjust a tag's timestamp while editing ("set to current time").
-- Export a single file that bundles several reviews, and compare mistakes across games.
+- Compare mistakes across games.
 - Optional notes on a time range instead of a single moment.
 
 ## AI assistance
 
-This project was built with an AI coding assistant (Opus 5.5). I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the initial code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code. Changes I make from here on are my own.
+This project was built with an AI coding assistant (Opus 5.5).
+
+**v1.0.** I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code.
+
+**v1.5.** I set the requirements and approved every push. The assistant wrote most of the code again: the review model and storage format, the upgrade from v1.0 records, import and export, match details, tag details, review history, the test pages and the documentation. I wrote the analysis functions in `analytics/aggregation.js` (counting evaluations and mistakes, grouping by category, category distribution, and the cross-review totals and category prevalence), working against specifications and tests the assistant wrote.
+
+Some of the assistant's v1.5 commits carry a `Co-Authored-By` line and some don't, so commit metadata alone doesn't show who wrote what. My own v1.5 commits are `e53b9e4`, `0d01c5c`, `b55bbb8`, `ea04289` and `afb486d`; the other v1.5 commits were written by the assistant.

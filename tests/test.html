@@ -10,6 +10,7 @@
     #summary { margin: 0 0 16px; font-weight: 600; }
     .pass { color: #4cc38a; }
     .fail { color: #ef6b6b; }
+    .pending { color: #e2b553; }
     ol { padding-left: 20px; }
     li { margin: 2px 0; }
     li pre { margin: 4px 0 8px; padding: 8px; background: #1a1c20; color: #f2b3b3; white-space: pre-wrap; }
@@ -22,40 +23,9 @@
   <div id="results"></div>
 
   <script src="../review-core.js"></script>
+  <script src="test-runner.js"></script>
   <script>
     "use strict";
-
-    /* ---------- A very small test runner ---------- */
-
-    const results = [];
-    let currentGroup = "";
-
-    function group(name) {
-      currentGroup = name;
-    }
-
-    function test(name, fn) {
-      try {
-        fn();
-        results.push({ group: currentGroup, name, passed: true });
-      } catch (error) {
-        results.push({ group: currentGroup, name, passed: false, message: error.message });
-      }
-    }
-
-    function assertEqual(actual, expected, label = "") {
-      const a = JSON.stringify(actual);
-      const e = JSON.stringify(expected);
-      if (a !== e) {
-        throw new Error(`${label ? label + ": " : ""}expected ${e}\n  but got ${a}`);
-      }
-    }
-
-    function assert(condition, message) {
-      if (!condition) {
-        throw new Error(message || "assertion failed");
-      }
-    }
 
     // Build a tag with fixed values so results are predictable.
     function makeTag(timestamp, overrides = {}) {
@@ -160,6 +130,85 @@
       assert(a !== b);
     });
 
+    /* ---------- Tag details ---------- */
+
+    group("Tag details: withTagDetails");
+    const plainTag = C.createTag({ timestamp: 42, category: "Positioning", evaluation: "Mistake", note: "caught in river" });
+    test("adds valid details", () => {
+      const tag = C.withTagDetails(plainTag, { severity: "Major", cause: "Overextension", consequence: "Death" });
+      assertEqual([tag.severity, tag.cause, tag.consequence], ["Major", "Overextension", "Death"]);
+      assertEqual([tag.id, tag.timestamp, tag.note], [plainTag.id, 42, "caught in river"], "other fields kept");
+    });
+    test("custom text is trimmed and cut to 60 characters", () => {
+      const tag = C.withTagDetails(plainTag, { cause: "  Greedy wave  ", consequence: "z".repeat(90) });
+      assertEqual([tag.cause, tag.consequence.length], ["Greedy wave", 60]);
+    });
+    test("blank or invalid values leave the field out entirely", () => {
+      const tag = C.withTagDetails(plainTag, { severity: "Huge", cause: "   ", consequence: 7 });
+      assertEqual(["severity" in tag, "cause" in tag, "consequence" in tag], [false, false, false]);
+      assertEqual(Object.keys(tag), Object.keys(plainTag), "same shape as a tag without details");
+    });
+    test("clearing a detail removes it from a tag that had it", () => {
+      const detailed = C.withTagDetails(plainTag, { severity: "Minor", cause: "Poor timing" });
+      const cleared = C.withTagDetails(detailed, { severity: "", cause: "Poor timing" });
+      assertEqual(["severity" in cleared, cleared.cause], [false, "Poor timing"]);
+    });
+    test("no details argument removes all details", () => {
+      const detailed = C.withTagDetails(plainTag, { severity: "Critical" });
+      assert(!("severity" in C.withTagDetails(detailed)));
+    });
+    test("does not change the tag it was given", () => {
+      const before = JSON.stringify(plainTag);
+      C.withTagDetails(plainTag, { severity: "Major" });
+      assertEqual(JSON.stringify(plainTag), before);
+    });
+    test("saved details survive cleaning on load", () => {
+      const tag = C.withTagDetails(plainTag, { severity: "Moderate", cause: "Custom reason", consequence: "Lost objective" });
+      assertEqual(C.sanitizeTag(JSON.parse(JSON.stringify(tag))), tag);
+    });
+
+    /* ---------- Saving reviews ---------- */
+
+    group("Saving: which reviews are kept");
+    const oneTag = [C.createTag({ timestamp: 10, category: "Vision", evaluation: "Mistake", note: "" })];
+    test("a review with tags is kept whatever its status", () => {
+      assertEqual([C.shouldKeepSession(oneTag, "in_progress"), C.shouldKeepSession(oneTag, "completed"), C.shouldKeepSession(oneTag, null)], [true, true, true]);
+    });
+    test("a completed review with no tags is kept (a clean game)", () => {
+      assert(C.shouldKeepSession([], "completed"));
+    });
+    test("an empty review that isn't completed is not kept", () => {
+      assertEqual([C.shouldKeepSession([], "in_progress"), C.shouldKeepSession([], null)], [false, false]);
+    });
+    test("an empty review with match details is kept", () => {
+      assertEqual([C.shouldKeepSession([], "in_progress", true), C.shouldKeepSession([], null, true)], [true, true]);
+      assertEqual(C.shouldKeepSession([], "in_progress", false), false);
+    });
+
+    group("Saving: match length");
+    test("reads minutes:seconds and hours:minutes:seconds", () => {
+      assertEqual(C.parseDuration("32:15"), 32 * 60 + 15);   // 1935
+      assertEqual(C.parseDuration("0:45"), 45);
+      assertEqual(C.parseDuration("75:00"), 4500, "long games without an hours part");
+      assertEqual(C.parseDuration("1:02:03"), 3600 + 2 * 60 + 3); // 3723
+    });
+    test("a plain whole number is minutes", () => {
+      assertEqual(C.parseDuration("32"), 1920);
+      assertEqual(C.parseDuration(" 28 "), 1680, "spaces are ignored");
+    });
+    test("blank is unknown (null), not zero", () => {
+      assertEqual([C.parseDuration(""), C.parseDuration("   "), C.parseDuration(null), C.parseDuration(undefined)], [null, null, null, null]);
+    });
+    test("anything else is NaN, so it can be reported instead of saved", () => {
+      for (const text of ["32:75", "1:75:00", "32.5", "-5", "abc", "32m", "1:2", "::", "12:34:56:78"]) {
+        assert(Number.isNaN(C.parseDuration(text)), `"${text}" should be rejected`);
+      }
+    });
+    test("round-trips with formatTime", () => {
+      assertEqual(C.parseDuration(C.formatTime(1935)), 1935);
+      assertEqual(C.parseDuration(C.formatTime(3723)), 3723);
+    });
+
     /* ---------- Filtering and search ---------- */
 
     group("filterTags");
@@ -223,9 +272,18 @@
       assert(!C.validateReview([1, 2]).ok);
       assert(!C.validateReview({ hello: "world" }).ok);
     });
+    test("accepts a schema version 2 review", () => {
+      const { version, ...rest } = validReview;
+      const result = C.validateReview({ ...rest, schemaVersion: 2, id: "rev-1", status: "completed", metadata: {} });
+      assert(result.ok, result.error);
+      assertEqual([result.tags.length, result.video.name], [2, "game.mp4"]);
+    });
     test("rejects unknown versions and missing tags", () => {
-      assert(!C.validateReview({ ...validReview, version: 2 }).ok);
+      assert(!C.validateReview({ ...validReview, version: 2 }).ok, "version 2 is spelled schemaVersion");
+      assert(!C.validateReview({ ...validReview, schemaVersion: 3 }).ok);
+      assert(!C.validateReview({ ...validReview, schemaVersion: 1 }).ok);
       assert(!C.validateReview({ version: 1, tags: "nope" }).ok);
+      assert(!C.validateReview({ schemaVersion: 2, tags: "nope" }).ok);
     });
     test("skips invalid tags and keeps valid ones", () => {
       const result = C.validateReview({
@@ -236,16 +294,17 @@
       assertEqual(result.skipped, 5, "4 invalid + 1 repeated id");
       assertEqual(result.video, null, "missing video metadata is allowed");
     });
-    test("drops unknown fields and fixes bad values", () => {
+    test("drops unknown fields", () => {
       const clean = C.sanitizeTag({
-        id: "x", timestamp: 3, category: "", evaluation: "Amazing", note: 42,
-        createdAt: "not a date", onclick: "alert(1)",
+        id: "x", timestamp: 3, category: "Vision", evaluation: "Mistake", note: "",
+        createdAt: "2026-12-14T18:30:00.000Z", onclick: "alert(1)",
       });
       assertEqual(Object.keys(clean).sort(), ["category", "createdAt", "evaluation", "id", "note", "timestamp"]);
-      assertEqual(clean.category, "Other");
-      assertEqual(clean.evaluation, "Neutral");
-      assertEqual(clean.note, "");
-      assert(!Number.isNaN(Date.parse(clean.createdAt)));
+    });
+    test("unknown or invalid values become null, never invented", () => {
+      const clean = C.sanitizeTag({ id: "x", timestamp: 3, category: "", evaluation: "Amazing", note: 42, createdAt: "not a date" });
+      assertEqual([clean.category, clean.evaluation, clean.createdAt], [null, null, null]);
+      assertEqual(clean.note, "", "a missing note is an empty note");
     });
     test("HTML in notes is kept as plain text, not removed", () => {
       const clean = C.sanitizeTag(makeTag(1, { note: "<img src=x onerror=alert(1)>" }));
@@ -369,41 +428,6 @@
       assertEqual(C.getExportFileName("ranked game (1).mp4", "json"), "ranked_game_1_-review.json");
       assertEqual(C.getExportFileName(".mp4", "md"), "vod-review.md");
     });
-
-    /* ---------- Report ---------- */
-
-    function renderResults() {
-      const container = document.getElementById("results");
-      let lastGroup = null;
-      let list = null;
-      for (const result of results) {
-        if (result.group !== lastGroup) {
-          const heading = document.createElement("h2");
-          heading.textContent = result.group;
-          list = document.createElement("ol");
-          container.append(heading, list);
-          lastGroup = result.group;
-        }
-        const item = document.createElement("li");
-        item.className = result.passed ? "pass" : "fail";
-        item.textContent = `${result.passed ? "PASS" : "FAIL"}  ${result.name}`;
-        if (!result.passed) {
-          const pre = document.createElement("pre");
-          pre.textContent = result.message;
-          item.append(pre);
-        }
-        list.append(item);
-      }
-
-      const failed = results.filter((r) => !r.passed).length;
-      const summary = document.getElementById("summary");
-      summary.textContent = `${results.length - failed} passed, ${failed} failed, ${results.length} total`;
-      summary.className = failed === 0 ? "pass" : "fail";
-      document.title = `${failed === 0 ? "PASS" : "FAIL"} · VOD Tagger tests`;
-      console.log(summary.textContent);
-      // Exposed so the result can be read by automation as well as by eye.
-      window.testResults = { passed: results.length - failed, failed, total: results.length };
-    }
 
     renderResults();
   </script>
