@@ -2,7 +2,7 @@
 
 This describes how VOD Tagger stores reviews. Schema version 2 is being introduced in v1.5. Version 1 records (saved by v1.0) are still read and are upgraded in memory by `analytics/review-model.js`; nothing in storage is rewritten when they are read.
 
-Status: draft. The review model reads version 2, but the app does not save version 2 records yet.
+Status: draft until the metadata form exists. The app saves and exports version 2 records and imports both versions, but there is no way to enter metadata or tag details in the app yet, so those fields are still null or absent in practice.
 
 ## Conventions
 
@@ -88,9 +88,16 @@ The optional tag fields are omitted entirely (not set to null) when they weren't
 | no metadata | every metadata field `null` |
 | optional `status` (see below) | `status` kept if valid, otherwise null; `reviewedSeconds: null` |
 | `updatedAt` | kept |
+| no `createdAt` | `createdAt: null` (never guessed from `updatedAt`) |
 
-### Interim: `status` in version 1 records
+### When version 1 records become version 2
 
-Until the app saves version 2 records, it writes an optional `status` field into the version 1 record it already saves. The field is left out entirely when the status is unknown, so reviews from v1.0 keep their exact shape, and v1.0 ignores the field when reading.
+Reading a review doesn't change storage, with one exception: when a review with tags or a completed status is opened and its stored video length is missing or different, the length is saved. That save doesn't change `updatedAt`, which only records changes the user made. Otherwise a version 1 record is rewritten as version 2 the first time the review is saved again (a tag is added, edited or deleted, or the review is marked complete or reopened). It keeps the video id as its review id, and every value version 1 didn't record stays null.
+
+Builds between v1.0 and the first version 2 build wrote an optional `status` into version 1 records. That field is still read.
+
+Files exported by v1.0 (`version: 1`) and by later builds (`schemaVersion: 2`) can both be imported. An import adds or replaces tags only; the imported file's metadata and status are not applied to the open review.
+
+### Which reviews are stored
 
 A review is kept in storage when it has at least one tag or its status is `"completed"`. A review that was opened but never tagged or completed is not stored. A completed review with no tags stays, so a clean game counts as a review with no mistakes instead of disappearing.

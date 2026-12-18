@@ -79,7 +79,7 @@
     });
     test("keeps valid v2 metadata and drops invalid values", () => {
       const r = ReviewModel.normalizeReview({
-        version: 2, id: "rev-1", tags: [], status: "completed", reviewedSeconds: 1500,
+        schemaVersion: 2, id: "rev-1", tags: [], status: "completed", reviewedSeconds: 1500,
         metadata: {
           game: "League of Legends", character: "  Ahri ", result: "Win", matchDate: "2026-12-10",
           sessionGameNumber: 3, gameplayDuration: 1800, role: "", map: 42,
@@ -92,20 +92,20 @@
     });
     test("rejects impossible values", () => {
       const r = ReviewModel.normalizeReview({
-        version: 2, id: "rev-2", tags: [], status: "done", reviewedSeconds: -5,
+        schemaVersion: 2, id: "rev-2", tags: [], status: "done", reviewedSeconds: -5,
         metadata: { result: "Victory", matchDate: "2026-02-31", sessionGameNumber: 0, gameplayDuration: Infinity },
       }).review;
       assertEqual([r.status, r.reviewedSeconds], [null, null]);
       assertEqual([r.metadata.result, r.metadata.matchDate, r.metadata.sessionGameNumber, r.metadata.gameplayDuration], [null, null, null, null]);
     });
     test("a completed review with zero tags is still a valid review", () => {
-      const result = ReviewModel.normalizeReview({ version: 2, id: "clean-game", tags: [], status: "completed" });
+      const result = ReviewModel.normalizeReview({ schemaVersion: 2, id: "clean-game", tags: [], status: "completed" });
       assert(result.ok);
       assertEqual(result.review.tags, []);
     });
     test("keeps optional tag details and drops invalid ones", () => {
       const r = ReviewModel.normalizeReview({
-        version: 2, id: "rev-3",
+        schemaVersion: 2, id: "rev-3",
         tags: [tag(10, "Positioning", "Mistake", { severity: "Major", cause: "Overextension", consequence: "Death" }),
                tag(20, "Vision", "Mistake", { severity: "Huge", cause: "   " })],
       }).review;
@@ -121,8 +121,65 @@
       assert(!ReviewModel.normalizeReview(null).ok);
       assert(!ReviewModel.normalizeReview([]).ok);
       assert(!ReviewModel.normalizeReview({ version: 3, id: "a", tags: [] }).ok);
-      assert(!ReviewModel.normalizeReview({ version: 2, id: "a" }).ok, "missing tags");
-      assert(!ReviewModel.normalizeReview({ version: 2, tags: [] }).ok, "no id and no fallback");
+      assert(!ReviewModel.normalizeReview({ version: 2, id: "a", tags: [] }).ok, "version 2 is spelled schemaVersion");
+      assert(!ReviewModel.normalizeReview({ schemaVersion: 1, id: "a", tags: [] }).ok);
+      assert(!ReviewModel.normalizeReview({ schemaVersion: 2, id: "a" }).ok, "missing tags");
+      assert(!ReviewModel.normalizeReview({ schemaVersion: 2, tags: [] }).ok, "no id and no fallback");
+    });
+
+    group("Review model: saving");
+    const NOW = "2026-12-17T20:00:00.000Z";
+    const savedVideo = { name: "ranked.mp4", size: 10, lastModified: 20, duration: 1800 };
+    test("a new review has an id, empty metadata and starts in progress", () => {
+      const r = ReviewModel.createReview(savedVideo, NOW);
+      assertEqual(r.schemaVersion, 2);
+      assert(typeof r.id === "string" && r.id.length > 0, "has an id");
+      assert(r.id !== ReviewModel.createReview(savedVideo, NOW).id, "ids are unique");
+      assert(Object.values(r.metadata).every((value) => value === null), "no metadata invented");
+      assertEqual([r.status, r.reviewedSeconds, r.tags, r.createdAt, r.updatedAt], ["in_progress", null, [], NOW, NOW]);
+      assertEqual(r.video, savedVideo);
+    });
+    test("a record has every field in a fixed order", () => {
+      const record = ReviewModel.buildRecord(ReviewModel.createReview(savedVideo, NOW), { video: savedVideo, tags: [], status: "completed" });
+      assertEqual(Object.keys(record), ["schemaVersion", "id", "video", "metadata", "status", "reviewedSeconds", "tags", "createdAt", "updatedAt"]);
+    });
+    test("saving and reading back gives the same review", () => {
+      const review = { ...ReviewModel.createReview(savedVideo, NOW), metadata: { ...ReviewModel.createReview(savedVideo, NOW).metadata, game: "Valorant", result: "Win" } };
+      const tags = [tag(30, "Positioning", "Mistake", { severity: "Major" }), tag(90, "Mechanics", "Good Play")];
+      const record = ReviewModel.buildRecord(review, { video: savedVideo, tags, status: "completed" });
+      const back = ReviewModel.normalizeReview(JSON.parse(JSON.stringify(record)));
+      assert(back.ok, back.error);
+      assertEqual(back.review, record);
+    });
+    test("a v1.0 review saved again keeps its id and leaves unknown details null", () => {
+      const review = ReviewModel.normalizeReview(legacyReview, "ranked_game.mp4|1000|5").review;
+      const record = ReviewModel.buildRecord(review, { video: legacyReview.video, tags: review.tags, status: review.status });
+      assertEqual([record.schemaVersion, record.id], [2, "ranked_game.mp4|1000|5"]);
+      assertEqual([record.status, record.createdAt, record.metadata.matchDate], [null, null, null], "not guessed");
+      assertEqual(record.tags.length, 2);
+    });
+    test("uses the current video details, which may include a duration found later", () => {
+      const review = ReviewModel.createReview({ ...savedVideo, duration: null }, NOW);
+      const record = ReviewModel.buildRecord(review, { video: savedVideo, tags: [], status: "in_progress" });
+      assertEqual(record.video.duration, 1800);
+    });
+    test("drops an invalid status instead of saving it", () => {
+      const record = ReviewModel.buildRecord(ReviewModel.createReview(savedVideo, NOW), { video: savedVideo, tags: [], status: "done" });
+      assertEqual(record.status, null);
+    });
+    test("does not share tag or metadata objects with the review", () => {
+      const review = ReviewModel.createReview(savedVideo, NOW);
+      const tags = [tag(1, "Vision", "Mistake")];
+      const record = ReviewModel.buildRecord(review, { video: savedVideo, tags, status: "in_progress" });
+      tags.push(tag(2, "Vision", "Mistake"));
+      record.metadata.game = "changed";
+      assertEqual([record.tags.length, review.metadata.game], [1, null]);
+    });
+    test("a saved record can be imported again", () => {
+      const record = ReviewModel.buildRecord(ReviewModel.createReview(savedVideo, NOW), { video: savedVideo, tags: [tag(5, "Vision", "Mistake")], status: "completed" });
+      const result = VodCore.validateReview(JSON.parse(JSON.stringify(record)));
+      assert(result.ok, result.error);
+      assertEqual(result.tags.length, 1);
     });
 
     group("Review model: loadAllReviews");
@@ -148,8 +205,8 @@
       assertEqual(problems.map((p) => p.key), ["vod-tagger:session:bad", "vod-tagger:session:wrong"]);
     });
     test("duplicate review ids keep the most recently updated copy", () => {
-      const older = { version: 2, id: "same", tags: [], updatedAt: "2026-12-01T00:00:00.000Z" };
-      const newer = { version: 2, id: "same", tags: [tag(1, "Vision", "Mistake")], updatedAt: "2026-12-05T00:00:00.000Z" };
+      const older = { schemaVersion: 2, id: "same", tags: [], updatedAt: "2026-12-01T00:00:00.000Z" };
+      const newer = { schemaVersion: 2, id: "same", tags: [tag(1, "Vision", "Mistake")], updatedAt: "2026-12-05T00:00:00.000Z" };
       const { reviews, problems } = ReviewModel.loadAllReviews(fakeStorage({
         "vod-tagger:session:k1": JSON.stringify(newer),
         "vod-tagger:session:k2": JSON.stringify(older),
@@ -157,6 +214,15 @@
       assertEqual(reviews.length, 1);
       assertEqual(reviews[0].tags.length, 1, "newer copy kept");
       assertEqual(problems.length, 1);
+    });
+    test("reads version 1 and version 2 records side by side", () => {
+      const current = ReviewModel.buildRecord(ReviewModel.createReview(savedVideo, NOW), { video: savedVideo, tags: [], status: "completed" });
+      const { reviews, problems } = ReviewModel.loadAllReviews(fakeStorage({
+        "vod-tagger:session:a|1|1": JSON.stringify(legacyReview),
+        "vod-tagger:session:ranked.mp4|10|20": JSON.stringify(current),
+      }));
+      assertEqual(problems, []);
+      assertEqual(reviews.map((r) => r.id), ["a|1|1", current.id], "a v2 record keeps its own id");
     });
     test("reads the status saved in a version 1 record", () => {
       const completedClean = { version: 1, video: legacyReview.video, tags: [], status: "completed", updatedAt: "2026-12-15T00:00:00.000Z" };

@@ -19,7 +19,6 @@
 const {
   CATEGORIES,
   EVALUATIONS,
-  REVIEW_STATUSES,
   getCategoryColor,
   formatTime,
   clampTime,
@@ -32,9 +31,7 @@ const {
   getMarkerPosition,
   groupMarkers,
   getVideoId,
-  buildReview,
   shouldKeepSession,
-  sanitizeTags,
   validateReview,
   videoMatches,
   mergeTags,
@@ -140,6 +137,7 @@ const state = {
   objectUrl: null,        // temporary blob: URL for the current file (never saved)
   isVideoReady: false,    // true once metadata has loaded and the video can be played
   isFixingDuration: false,
+  review: null,           // the loaded review (schema version 2); its tags and status live in state.tags and state.status
   tags: [],               // always kept sorted by timestamp
   status: null,           // "in_progress", "completed", or null for older reviews where it was never recorded
   filters: { search: "", category: "all", evaluation: "all" },
@@ -194,9 +192,9 @@ function loadVideo(file) {
   state.lastJump = null;
   state.lastDeleted = null;
   // Replace (never merge) the tag list, so tags from different videos can't mix.
-  const saved = loadSession(state.videoId);
-  state.tags = saved.tags;
-  state.status = saved.status;
+  state.review = loadSession(state.videoId, state.video);
+  state.tags = sortTags(state.review.tags);
+  state.status = state.review.status;
   state.saveError = null;
 
   dom.dropZone.hidden = true;
@@ -230,6 +228,7 @@ function unloadVideo() {
   state.videoId = null;
   state.isVideoReady = false;
   state.isFixingDuration = false;
+  state.review = null;
   state.tags = [];
   state.status = null;
   player.removeAttribute("src");
@@ -273,9 +272,11 @@ function markVideoReady() {
   }
   state.video.duration = player.duration;
   state.isVideoReady = true;
-  // Store the duration alongside saved tags (used by exports).
-  if (state.tags.length > 0) {
-    saveSession();
+  // Record the video length with a saved review (used by exports), but only
+  // when it's missing or different: opening a review shouldn't rewrite it.
+  const savedDuration = state.review.video ? state.review.video.duration : null;
+  if (shouldKeepSession(state.tags, state.status) && savedDuration !== state.video.duration) {
+    saveSession({ isChange: false });
   }
   dom.loading.hidden = true;
   renderVideoInfo();
@@ -627,8 +628,19 @@ function checkStorageAvailable() {
   }
 }
 
-/** Save the current video's review. Only metadata, status and tags are stored, never the video. */
-function saveSession() {
+/** The loaded review as a schema version 2 record, ready to save or export. */
+function buildCurrentRecord() {
+  return ReviewModel.buildRecord(state.review, { video: state.video, tags: state.tags, status: state.status });
+}
+
+/**
+ * Save the current video's review as a schema version 2 record. Only file
+ * details, review details and tags are stored, never the video. A review
+ * saved by v1.0 is rewritten as version 2 the first time it's saved again.
+ * `isChange: false` is for saves the user didn't cause (recording the video
+ * length), which must not move updatedAt, the time of the last real change.
+ */
+function saveSession({ isChange = true } = {}) {
   if (!state.videoId || !state.storageAvailable) {
     renderSaveStatus();
     return;
@@ -638,8 +650,12 @@ function saveSession() {
     if (!shouldKeepSession(state.tags, state.status)) {
       localStorage.removeItem(key); // opened but never used; don't leave empty sessions around
     } else {
-      const session = { ...buildReview(state.video, state.tags, state.status), updatedAt: new Date().toISOString() };
-      localStorage.setItem(key, JSON.stringify(session));
+      if (isChange) {
+        state.review = { ...state.review, updatedAt: new Date().toISOString() };
+      }
+      const record = buildCurrentRecord();
+      localStorage.setItem(key, JSON.stringify(record));
+      state.review = { ...state.review, video: record.video };
     }
     state.saveError = null;
   } catch (error) {
@@ -651,32 +667,33 @@ function saveSession() {
 }
 
 /**
- * Read the saved review for a video as { tags, status }. Bad data is
- * reported, never allowed to crash the app. A video with no saved review
- * starts in progress; a saved review without a status keeps null, because
- * whether it was finished was never recorded.
+ * Read the saved review for a video, upgraded to schema version 2 in memory.
+ * Bad data is reported, never allowed to crash the app. A video with nothing
+ * saved gets a new review that starts in progress; a review saved by v1.0
+ * keeps a null status, because whether it was finished was never recorded.
  */
-function loadSession(videoId) {
-  const fresh = { tags: [], status: "in_progress" };
+function loadSession(videoId, video) {
+  const fresh = () => ReviewModel.createReview(video, new Date().toISOString());
   if (!state.storageAvailable) {
-    return fresh;
+    return fresh();
   }
   const key = SESSION_KEY_PREFIX + videoId;
   let raw = null;
   try {
     raw = localStorage.getItem(key);
     if (raw === null) {
-      return fresh;
+      return fresh();
     }
-    const session = JSON.parse(raw);
-    if (!session || !Array.isArray(session.tags)) {
-      throw new Error("missing tag list");
+    // A v1.0 review has no id of its own; its video id is unique, so it becomes the review id.
+    const result = ReviewModel.normalizeReview(JSON.parse(raw), videoId);
+    if (!result.ok) {
+      throw new Error(result.error);
     }
-    const { tags, skipped } = sanitizeTags(session.tags);
+    const skipped = result.skippedTags;
     if (skipped > 0) {
       showBanner(`${skipped} saved ${skipped === 1 ? "tag was" : "tags were"} damaged and couldn't be restored.`, "warning");
     }
-    return { tags, status: REVIEW_STATUSES.includes(session.status) ? session.status : null };
+    return result.review;
   } catch (error) {
     // Keep a copy of the unreadable data before it gets overwritten by new saves.
     try {
@@ -685,7 +702,7 @@ function loadSession(videoId) {
       // Nothing more we can do; continue with an empty review.
     }
     showBanner("Saved tags for this video couldn't be read, so this review starts empty. A backup copy was kept in browser storage.", "warning");
-    return fresh;
+    return fresh();
   }
 }
 
@@ -769,7 +786,7 @@ function exportReview(format) {
   if (!state.video || state.tags.length === 0) {
     return;
   }
-  const review = { ...buildReview(state.video, state.tags), exportedAt: new Date().toISOString() };
+  const review = { ...buildCurrentRecord(), exportedAt: new Date().toISOString() };
   const name = state.video.name;
 
   if (format === "json") {

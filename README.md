@@ -120,18 +120,24 @@ The timestamp is never rounded. `formatTime(872.412)` shows `14:32`, but seeking
 
 All app data lives in one `state` object in `script.js` (current video, tags, filters, editor state, settings). Every change to the tag list goes through one function, `setTags()`, which sorts the tags, saves them and re-renders. Rendering functions only read from `state`.
 
-The exported JSON file wraps the tags with the video's metadata:
+The exported JSON file wraps the tags with the video's details and the review's own fields (schema version 2):
 
 ```json
 {
-  "version": 1,
+  "schemaVersion": 2,
+  "id": "3f1c9a2e-…",
   "video": { "name": "ranked_game.mp4", "size": 123456789, "lastModified": 1797273000000, "duration": 1842.52 },
-  "exportedAt": "2026-12-14T18:30:00.000Z",
-  "tags": []
+  "metadata": { "game": null, "matchDate": null, "result": null, "…": null },
+  "status": "completed",
+  "reviewedSeconds": null,
+  "tags": [],
+  "createdAt": "2026-12-14T18:02:11.000Z",
+  "updatedAt": "2026-12-14T18:30:00.000Z",
+  "exportedAt": "2026-12-14T18:30:05.000Z"
 }
 ```
 
-The same structure (without `exportedAt`) is what gets saved in localStorage.
+The same structure (without `exportedAt`) is what gets saved in localStorage. `null` means "not recorded", never zero. Files exported by v1.0 (`"version": 1`) can still be imported. Every field is described in [docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md).
 
 ## How local video works
 

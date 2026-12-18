@@ -11,7 +11,7 @@
 const ReviewModel = (function () {
   "use strict";
 
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = VodCore.SCHEMA_VERSION;
   const SESSION_KEY_PREFIX = "vod-tagger:session:";
   const MATCH_RESULTS = ["Win", "Loss", "Remake"];
   const REVIEW_STATUSES = VodCore.REVIEW_STATUSES;
@@ -48,6 +48,31 @@ const ReviewModel = (function () {
     return allowed.includes(value) ? value : null;
   }
 
+  /** Match details: every field is optional, and anything unusable becomes null. */
+  function cleanMetadata(raw) {
+    const m = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const metadata = {};
+    for (const field of TEXT_FIELDS) {
+      metadata[field] = cleanText(m[field], field === "practiceGoal" ? 200 : 80);
+    }
+    metadata.result = cleanEnum(m.result, MATCH_RESULTS);
+    metadata.matchDate = cleanDate(m.matchDate);
+    metadata.sessionGameNumber = cleanPositiveInteger(m.sessionGameNumber);
+    metadata.gameplayDuration = cleanNonNegativeNumber(m.gameplayDuration); // seconds of actual match time
+    return metadata;
+  }
+
+  /** Details of the local video file, or null when there's no usable name. */
+  function cleanVideo(v) {
+    if (!v || typeof v !== "object" || typeof v.name !== "string") return null;
+    return {
+      name: v.name,
+      size: cleanNonNegativeNumber(v.size),
+      lastModified: cleanNonNegativeNumber(v.lastModified),
+      duration: cleanNonNegativeNumber(v.duration), // video file length, in seconds
+    };
+  }
+
   /* ---------- Reviews ---------- */
 
   /**
@@ -59,8 +84,10 @@ const ReviewModel = (function () {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return { ok: false, error: "not a review object" };
     }
-    if (raw.version !== 1 && raw.version !== SCHEMA_VERSION) {
-      return { ok: false, error: `unsupported schema version ${String(raw.version)}` };
+    // Version 2 records say schemaVersion: 2; version 1 records (v1.0) say version: 1.
+    const isCurrent = raw.schemaVersion === SCHEMA_VERSION;
+    if (!isCurrent && (raw.schemaVersion !== undefined || raw.version !== 1)) {
+      return { ok: false, error: `unsupported schema version ${String(raw.schemaVersion ?? raw.version)}` };
     }
     if (!Array.isArray(raw.tags)) {
       return { ok: false, error: "missing tag list" };
@@ -71,25 +98,8 @@ const ReviewModel = (function () {
       return { ok: false, error: "review has no id" };
     }
 
-    const v = raw.video && typeof raw.video === "object" ? raw.video : null;
-    const video = v && typeof v.name === "string"
-      ? {
-          name: v.name,
-          size: cleanNonNegativeNumber(v.size),
-          lastModified: cleanNonNegativeNumber(v.lastModified),
-          duration: cleanNonNegativeNumber(v.duration), // video file length, in seconds
-        }
-      : null;
-
-    const m = raw.metadata && typeof raw.metadata === "object" ? raw.metadata : {};
-    const metadata = {};
-    for (const field of TEXT_FIELDS) {
-      metadata[field] = cleanText(m[field], field === "practiceGoal" ? 200 : 80);
-    }
-    metadata.result = cleanEnum(m.result, MATCH_RESULTS);
-    metadata.matchDate = cleanDate(m.matchDate);
-    metadata.sessionGameNumber = cleanPositiveInteger(m.sessionGameNumber);
-    metadata.gameplayDuration = cleanNonNegativeNumber(m.gameplayDuration); // seconds of actual match time
+    const video = cleanVideo(raw.video);
+    const metadata = cleanMetadata(raw.metadata);
 
     const { tags, skipped } = VodCore.sanitizeTags(raw.tags);
 
@@ -113,6 +123,43 @@ const ReviewModel = (function () {
       updatedAt: cleanIsoTimestamp(raw.updatedAt),
     };
     return { ok: true, review, skippedTags: skipped, warnings };
+  }
+
+  /**
+   * A new, empty review for a video that has nothing saved. `now` is an ISO
+   * timestamp, passed in so tests can fix it.
+   */
+  function createReview(video, now) {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      id: VodCore.generateId("review"),
+      video: cleanVideo(video),
+      metadata: cleanMetadata({}),
+      status: "in_progress",
+      reviewedSeconds: null,
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  /**
+   * The record that is saved and exported: the review's own fields with the
+   * app's current video details, tags and status. Always a fresh object, so
+   * later edits to the review can't change a record already built.
+   */
+  function buildRecord(review, { video, tags, status }) {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      id: review.id,
+      video: cleanVideo(video) || review.video,
+      metadata: { ...review.metadata },
+      status: cleanEnum(status, REVIEW_STATUSES),
+      reviewedSeconds: review.reviewedSeconds,
+      tags: [...tags],
+      createdAt: review.createdAt,
+      updatedAt: review.updatedAt,
+    };
   }
 
   /**
@@ -161,6 +208,8 @@ const ReviewModel = (function () {
     REVIEW_STATUSES,
     cleanDate,
     normalizeReview,
+    createReview,
+    buildRecord,
     loadAllReviews,
   };
 })();

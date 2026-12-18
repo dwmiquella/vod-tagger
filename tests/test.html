@@ -144,24 +144,6 @@
       assertEqual([C.shouldKeepSession([], "in_progress"), C.shouldKeepSession([], null)], [false, false]);
     });
 
-    group("Saving: buildReview status");
-    const savedVideo = { name: "ranked.mp4", size: 10, lastModified: 20, duration: 1800 };
-    test("writes a known status", () => {
-      assertEqual(C.buildReview(savedVideo, [], "completed").status, "completed");
-      assertEqual(C.buildReview(savedVideo, [], "in_progress").status, "in_progress");
-    });
-    test("leaves status out when unknown, keeping the v1.0 shape", () => {
-      assertEqual(Object.keys(C.buildReview(savedVideo, oneTag)), ["version", "video", "tags"]);
-      assert(!("status" in C.buildReview(savedVideo, oneTag, null)));
-    });
-    test("drops an invalid status instead of saving it", () => {
-      assert(!("status" in C.buildReview(savedVideo, [], "done")));
-    });
-    test("a saved completed review still passes import validation", () => {
-      const result = C.validateReview(JSON.parse(JSON.stringify(C.buildReview(savedVideo, oneTag, "completed"))));
-      assertEqual([result.ok, result.tags.length], [true, 1]);
-    });
-
     /* ---------- Filtering and search ---------- */
 
     group("filterTags");
@@ -225,9 +207,18 @@
       assert(!C.validateReview([1, 2]).ok);
       assert(!C.validateReview({ hello: "world" }).ok);
     });
+    test("accepts a schema version 2 review", () => {
+      const { version, ...rest } = validReview;
+      const result = C.validateReview({ ...rest, schemaVersion: 2, id: "rev-1", status: "completed", metadata: {} });
+      assert(result.ok, result.error);
+      assertEqual([result.tags.length, result.video.name], [2, "game.mp4"]);
+    });
     test("rejects unknown versions and missing tags", () => {
-      assert(!C.validateReview({ ...validReview, version: 2 }).ok);
+      assert(!C.validateReview({ ...validReview, version: 2 }).ok, "version 2 is spelled schemaVersion");
+      assert(!C.validateReview({ ...validReview, schemaVersion: 3 }).ok);
+      assert(!C.validateReview({ ...validReview, schemaVersion: 1 }).ok);
       assert(!C.validateReview({ version: 1, tags: "nope" }).ok);
+      assert(!C.validateReview({ schemaVersion: 2, tags: "nope" }).ok);
     });
     test("skips invalid tags and keeps valid ones", () => {
       const result = C.validateReview({

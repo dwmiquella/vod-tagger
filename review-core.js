@@ -77,12 +77,12 @@ const VodCore = (function () {
 
   /* ---------- Tags ---------- */
 
-  function generateId() {
+  function generateId(prefix = "tag") {
     // randomUUID is only available in secure contexts, so keep a fallback.
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
       return crypto.randomUUID();
     }
-    return `tag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   }
 
   /**
@@ -201,7 +201,10 @@ const VodCore = (function () {
 
   /* ---------- Sessions and validation ---------- */
 
-  const REVIEW_VERSION = 1;
+  // Reviews saved and exported by v1.0 say `version: 1`; current ones say
+  // `schemaVersion: 2` (see docs/DATA_DICTIONARY.md). Both can be imported.
+  const LEGACY_REVIEW_VERSION = 1;
+  const SCHEMA_VERSION = 2;
   const REVIEW_STATUSES = ["in_progress", "completed"];
   const MAX_NOTE_LENGTH = 2000;
   const MAX_CATEGORY_LENGTH = 40;
@@ -215,28 +218,6 @@ const VodCore = (function () {
    */
   function getVideoId(file) {
     return `${file.name}|${file.size}|${file.lastModified}`;
-  }
-
-  /**
-   * The shape used both for localStorage and for exported JSON files.
-   * `status` is written only when it's known, so reviews whose completion
-   * was never recorded keep exactly the version 1.0 shape.
-   */
-  function buildReview(video, tags, status = null) {
-    const review = {
-      version: REVIEW_VERSION,
-      video: {
-        name: video.name,
-        size: video.size,
-        lastModified: video.lastModified,
-        duration: Number.isFinite(video.duration) ? video.duration : null,
-      },
-      tags,
-    };
-    if (REVIEW_STATUSES.includes(status)) {
-      review.status = status;
-    }
-    return review;
   }
 
   /**
@@ -316,11 +297,12 @@ const VodCore = (function () {
    * Returns { ok: true, video, tags, skipped } or { ok: false, error }.
    */
   function validateReview(data) {
-    if (!data || typeof data !== "object" || Array.isArray(data) || !("version" in data)) {
+    if (!data || typeof data !== "object" || Array.isArray(data) || !("version" in data || "schemaVersion" in data)) {
       return { ok: false, error: "The file isn't a VOD Tagger review." };
     }
-    if (data.version !== REVIEW_VERSION) {
-      return { ok: false, error: `Unsupported review version: ${String(data.version)}.` };
+    const isCurrent = data.schemaVersion === SCHEMA_VERSION;
+    if (!isCurrent && (data.schemaVersion !== undefined || data.version !== LEGACY_REVIEW_VERSION)) {
+      return { ok: false, error: `Unsupported review version: ${String(data.schemaVersion ?? data.version)}.` };
     }
     if (!Array.isArray(data.tags)) {
       return { ok: false, error: "The file has no list of tags." };
@@ -484,7 +466,8 @@ const VodCore = (function () {
     SEVERITIES,
     CAUSES,
     CONSEQUENCES,
-    REVIEW_VERSION,
+    LEGACY_REVIEW_VERSION,
+    SCHEMA_VERSION,
     REVIEW_STATUSES,
     validateReview,
     videoMatches,
@@ -508,7 +491,6 @@ const VodCore = (function () {
     getMarkerPosition,
     groupMarkers,
     getVideoId,
-    buildReview,
     shouldKeepSession,
     sanitizeTag,
     sanitizeTags,
