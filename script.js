@@ -859,7 +859,7 @@ function exportReview(format) {
     downloadFile(toMarkdown(review), getExportFileName(name, "md"), "text/markdown");
   } else if (format === "csv") {
     // The BOM helps Excel recognise the file as UTF-8 (for accented names, etc.).
-    downloadFile("﻿" + toCsv(review), getExportFileName(name, "csv"), "text/csv");
+    downloadFile("\ufeff" + toCsv(review), getExportFileName(name, "csv"), "text/csv");
   }
 }
 

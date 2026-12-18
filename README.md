@@ -198,7 +198,9 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 
 ### Automated tests
 
-Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs 54 unit tests against `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
+Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs the unit tests for `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
+
+`tests/analytics-test.html` works the same way for the analytics files: reading v1.0 and v1.5 reviews, the aggregation functions, review history filters and the multi-review exports.
 
 Covered: time formatting (including the cases from the spec, such as `59.9 → 00:59` and `3661 → 1:01:01`), tag creation and sorting, duplicate timestamps, previous/next tag navigation, video identifiers, filtering and search, timeline marker positions and grouping, import validation, merging and duplicate detection, summary counts, and Markdown/CSV output including escaping.
 
@@ -225,9 +227,15 @@ These were checked in Chromium using short synthetic WebM clips recorded in the 
 
 - Custom categories and game presets (for example Valorant or Rocket League), stored with each review.
 - Adjust a tag's timestamp while editing ("set to current time").
-- Export a single file that bundles several reviews, and compare mistakes across games.
+- Compare mistakes across games.
 - Optional notes on a time range instead of a single moment.
 
 ## AI assistance
 
-This project was built with an AI coding assistant (Opus 5.5). I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the initial code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code. Changes I make from here on are my own.
+This project was built with an AI coding assistant (Opus 5.5).
+
+**v1.0.** I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code.
+
+**v1.5.** I set the requirements and approved every push. The assistant wrote most of the code again: the review model and storage format, the upgrade from v1.0 records, import and export, match details, tag details, review history, the test pages and the documentation. I wrote the analysis functions in `analytics/aggregation.js` (counting evaluations and mistakes, grouping by category, category distribution, and the cross-review totals and category prevalence), working against specifications and tests the assistant wrote.
+
+Some of the assistant's v1.5 commits carry a `Co-Authored-By` line and some don't, so commit metadata alone doesn't show who wrote what. My own v1.5 commits are `e53b9e4`, `0d01c5c`, `b55bbb8`, `ea04289` and `afb486d`; the other v1.5 commits were written by the assistant.
