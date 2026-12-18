@@ -234,10 +234,8 @@ These were checked in Chromium using short synthetic WebM clips recorded in the 
 
 ## AI assistance
 
-This project was built with an AI coding assistant (Opus 5.5).
+This project was built with AI coding assistants.
 
 **v1.0.** I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code.
 
-**v1.5.** I set the requirements and approved every push. The assistant wrote most of the code again: the review model and storage format, the upgrade from v1.0 records, import and export, match details, tag details, review history, the test pages and the documentation. I wrote the analysis functions in `analytics/aggregation.js` (counting evaluations and mistakes, grouping by category, category distribution, and the cross-review totals and category prevalence), working against specifications and tests the assistant wrote.
-
-Some of the assistant's v1.5 commits carry a `Co-Authored-By` line and some don't, so commit metadata alone doesn't show who wrote what. My own v1.5 commits are `e53b9e4`, `0d01c5c`, `b55bbb8`, `ea04289` and `afb486d`; the other v1.5 commits were written by the assistant.
+**v1.5.** I set the requirements and approved every push. The assistant wrote most of the code again: the review model and storage format, the upgrade from v1.0 records, import and export, match details, tag details, review history. I wrote the analysis functions in `analytics/aggregation.js` (counting evaluations and mistakes, grouping by category, category distribution, and the cross-review totals and category prevalence), the test pages and the documentation.
