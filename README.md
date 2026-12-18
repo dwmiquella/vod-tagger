@@ -174,7 +174,7 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 
 - **No framework.** The app is small enough that plain DOM code stays readable, and it made me learn how the browser actually works (events, rendering, storage) instead of a framework's abstractions.
 - **Rendering with `textContent`, never `innerHTML` for user data.** Notes can come from imported files written by someone else. Building elements with `createElement` and `textContent` means a note like `<img src=x onerror=alert(1)>` is shown as text and never executed.
-- **Validate everything that comes from storage or a file.** `sanitizeTag()` copies only known fields, checks their types, and drops invalid entries. Damaged saved data shows a warning (and a backup copy is kept) instead of crashing the app.
+- **Validate everything that comes from storage or a file.** `sanitizeTag()` copies only known fields, checks their types, and drops invalid entries. A value that is missing or invalid stays unknown (`null`) instead of being filled in with a default. Damaged saved data shows a warning instead of crashing the app, and a backup copy is kept; if storage won't take the copy, the warning says so and the damaged entry isn't overwritten.
 - **Event delegation.** The tag list has one click listener for every tag, so re-rendering the list doesn't need listeners to be re-attached.
 - **Fullscreen the stage, not the `<video>`.** The tag editor sits on top of the video. Fullscreening the container keeps the editor visible, so you can tag without leaving fullscreen.
 - **Classic scripts instead of ES modules.** Modules don't load from `file://` URLs, and I wanted the app to work by just opening `index.html`. To avoid a pile of globals, `review-core.js` exposes a single `VodCore` object.
@@ -186,7 +186,7 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 - After a refresh, the video file has to be selected again (browsers don't allow pages to reopen local files on their own).
 - The video identifier can collide or change, as described above.
 - Playback support depends on the browser. MP4 (H.264) and WebM work everywhere; MKV and HEVC depend on the browser and operating system. Unsupported files show an error message.
-- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved**, and the review can still be exported.
+- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved** with a **Retry save** button, and the review can still be exported as JSON (even one with no tags).
 - Two tabs reviewing the same video at the same time will overwrite each other's saves.
 - Match details and tag details are saved and included in JSON exports and the multi-review exports, but not yet in the single-review Markdown or CSV exports.
 - A multi-review dataset file can't be imported yet; import works one review file at a time.
@@ -201,6 +201,8 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs the unit tests for `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
 
 `tests/analytics-test.html` works the same way for the analytics files: reading v1.0 and v1.5 reviews, the aggregation functions, review history filters and the multi-review exports.
+
+`tests/regression-test.html` holds regression tests for bugs found in the v1.5.0 review (tag edit times, unknown tag values, import duplicates). `tests/app-regression-test.html` runs the app itself in a frame, with an in-memory storage and a short clip it records on the spot, to test opening v1.0 reviews without rewriting them and what happens when saving fails. It needs `http://` (browsers don't allow it from `file://`) and takes about half a minute.
 
 Covered: time formatting (including the cases from the spec, such as `59.9 → 00:59` and `3661 → 1:01:01`), tag creation and sorting, duplicate timestamps, previous/next tag navigation, video identifiers, filtering and search, timeline marker positions and grouping, import validation, merging and duplicate detection, summary counts, and Markdown/CSV output including escaping.
 

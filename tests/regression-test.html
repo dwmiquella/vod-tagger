@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOD Tagger regression tests</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #121316; color: #e8e9ec; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 18px; }
+    #summary { margin: 0 0 16px; font-weight: 600; }
+    .pass { color: #4cc38a; }
+    .fail { color: #ef6b6b; }
+    .pending { color: #e2b553; }
+    ol { padding-left: 20px; }
+    li { margin: 2px 0; }
+    li pre { margin: 4px 0 8px; padding: 8px; background: #1a1c20; color: #f2b3b3; white-space: pre-wrap; }
+    h2 { margin: 18px 0 4px; font-size: 14px; color: #9a9fab; }
+  </style>
+</head>
+<body>
+  <h1>VOD Tagger regression tests</h1>
+  <p>Release blockers B1, B3 and B4 found in the v1.5.0 review, tested on the data functions. B2 and B5 live in the app itself: see <code>app-regression-test.html</code>.</p>
+  <p id="summary">Running…</p>
+  <div id="results"></div>
+
+  <script src="../review-core.js"></script>
+  <script src="../analytics/review-model.js"></script>
+  <script src="../analytics/dataset-export.js"></script>
+  <script src="../analytics/aggregation.js"></script>
+  <script src="test-runner.js"></script>
+  <script>
+    "use strict";
+
+    const C = VodCore;
+
+    // A review exactly as v1.0 saved it after a tag was created and its note
+    // edited (captured from the v1.0 app with a synthetic clip). The tag has
+    // its own updatedAt, separate from the review's.
+    const V1_RECORD_TEXT = '{"version":1,"video":{"name":"ranked-clip.webm","size":3419,"lastModified":1765700000000,"duration":1.434755},"tags":[{"id":"d8836255-54a5-445e-b996-e8b8800c438d","timestamp":0,"category":"Other","evaluation":"Neutral","note":"edited note","createdAt":"2026-12-18T07:17:01.409Z","updatedAt":"2026-12-18T07:17:05.513Z"}],"updatedAt":"2026-12-18T07:17:05.513Z"}';
+    const V1_KEY_ID = "ranked-clip.webm|3419|1765700000000";
+    const v1Record = () => JSON.parse(V1_RECORD_TEXT);
+    const V1_TAG = v1Record().tags[0];
+
+    // An unedited v1.0 tag (no edit time) and a tag edited in v1.5 with details.
+    const LEGACY_TAG = { id: "legacy-1", timestamp: 12.5, category: "Vision", evaluation: "Mistake", note: "", createdAt: "2026-12-14T18:30:00.000Z" };
+    const EDITED_V2_TAG = {
+      id: "v2-1", timestamp: 40, category: "Positioning", evaluation: "Mistake", note: "caught in river",
+      createdAt: "2026-12-16T10:00:00.000Z", updatedAt: "2026-12-17T09:15:30.250Z", severity: "Major", cause: "Overextension",
+    };
+
+    const TAG_FIELDS = ["id", "timestamp", "category", "evaluation", "note", "createdAt", "updatedAt", "severity", "cause", "consequence"];
+
+    /** Compare every tag field one by one, including whether optional ones are present. */
+    function assertSameTag(actual, expected, label) {
+      assert(actual, `${label}: tag missing`);
+      for (const field of TAG_FIELDS) {
+        assertEqual(field in actual, field in expected, `${label}: "${field}" present`);
+        if (field in expected) assertEqual(actual[field], expected[field], `${label}: ${field}`);
+      }
+    }
+
+    /** Save -> reload, the way the app does it: build the record, store it as JSON, read it back. */
+    function saveAndReload(review, tags, status = review.status) {
+      const record = ReviewModel.buildRecord(review, { video: review.video, tags, status });
+      const reloaded = ReviewModel.normalizeReview(JSON.parse(JSON.stringify(record)), "ignored");
+      assert(reloaded.ok, reloaded.error);
+      return reloaded.review;
+    }
+
+    function readCsv(text) {
+      // Good enough for these fixtures: no quoted commas or line breaks.
+      const [header, ...rows] = text.replace(/^\ufeff/, "").trim().split("\r\n");
+      const names = header.split(",");
+      return rows.map((row) => Object.fromEntries(row.split(",").map((cell, i) => [names[i], cell])));
+    }
+
+    /* ======================================================================
+       B1: a tag's own edit time (tag.updatedAt) is kept
+       ====================================================================== */
+
+    group("B1: tag edit times survive cleaning");
+    test("sanitizeTag keeps a valid tag.updatedAt exactly", () => {
+      assertSameTag(C.sanitizeTag(V1_TAG), V1_TAG, "v1 edited tag");
+      assertSameTag(C.sanitizeTag(EDITED_V2_TAG), EDITED_V2_TAG, "v2 edited tag");
+    });
+    test("an unedited legacy tag doesn't get an edit time", () => {
+      const clean = C.sanitizeTag(LEGACY_TAG);
+      assert(!("updatedAt" in clean), "no updatedAt manufactured");
+      assertSameTag(clean, LEGACY_TAG, "legacy tag");
+    });
+    test("an invalid tag.updatedAt is left out, not replaced", () => {
+      for (const bad of ["yesterday", "", 1765700000000, null, {}]) {
+        const clean = C.sanitizeTag({ ...LEGACY_TAG, updatedAt: bad });
+        assert(!("updatedAt" in clean), `${JSON.stringify(bad)} should be dropped`);
+      }
+    });
+    test("the tag's edit time is separate from the review's", () => {
+      const raw = v1Record();
+      raw.updatedAt = "2026-12-18T08:00:00.000Z";
+      const review = ReviewModel.normalizeReview(raw, V1_KEY_ID).review;
+      assertEqual([review.updatedAt, review.tags[0].updatedAt], ["2026-12-18T08:00:00.000Z", "2026-12-18T07:17:05.513Z"]);
+    });
+
+    group("B1: tag edit times survive the v1 upgrade, saving and exports");
+    test("v1 normalization keeps every field of the v1.0 tag", () => {
+      const result = ReviewModel.normalizeReview(v1Record(), V1_KEY_ID);
+      assert(result.ok, result.error);
+      assertSameTag(result.review.tags[0], V1_TAG, "normalized");
+    });
+    test("save then reload keeps it", () => {
+      const review = ReviewModel.normalizeReview(v1Record(), V1_KEY_ID).review;
+      const reloaded = saveAndReload(review, review.tags, "completed");
+      assertSameTag(reloaded.tags[0], V1_TAG, "reloaded");
+      assertEqual(reloaded.schemaVersion, 2);
+    });
+    test("merging the v1.0 export into an empty review keeps it", () => {
+      const imported = C.validateReview(v1Record());
+      assert(imported.ok, imported.error);
+      const merged = C.mergeTags([], imported.tags);
+      assertEqual(merged.added, 1);
+      assertSameTag(merged.tags[0], V1_TAG, "merged");
+    });
+    test("replacing from the v1.0 export keeps it", () => {
+      const imported = C.validateReview(v1Record());
+      assertSameTag(imported.tags[0], V1_TAG, "replace");
+    });
+    test("single-review JSON export keeps it", () => {
+      const review = ReviewModel.normalizeReview(v1Record(), V1_KEY_ID).review;
+      const exported = JSON.parse(JSON.stringify({ ...ReviewModel.buildRecord(review, review), exportedAt: "2026-12-18T09:00:00.000Z" }));
+      assertSameTag(exported.tags[0], V1_TAG, "exported");
+      // ...and the export can be imported again without losing it.
+      assertSameTag(C.validateReview(exported).tags[0], V1_TAG, "re-imported");
+    });
+    test("dataset export keeps it", () => {
+      const review = ReviewModel.normalizeReview(v1Record(), V1_KEY_ID).review;
+      const dataset = JSON.parse(JSON.stringify(DatasetExport.buildDataset([review], "2026-12-18T09:00:00.000Z")));
+      assertSameTag(dataset.reviews[0].tags[0], V1_TAG, "dataset");
+    });
+    test("a mixed review keeps edited and unedited tags apart through every path", () => {
+      const raw = { schemaVersion: 2, id: "mixed", tags: [LEGACY_TAG, EDITED_V2_TAG, V1_TAG] };
+      const review = ReviewModel.normalizeReview(raw).review;
+      const reloaded = saveAndReload(review, review.tags);
+      const replaced = C.validateReview(raw).tags;
+      const merged = C.mergeTags([], replaced).tags;
+      for (const [label, tags] of [["normalized", review.tags], ["reloaded", reloaded.tags], ["replace", replaced], ["merge", merged]]) {
+        const byId = Object.fromEntries(tags.map((t) => [t.id, t]));
+        assertSameTag(byId["legacy-1"], LEGACY_TAG, `${label} legacy`);
+        assertSameTag(byId["v2-1"], EDITED_V2_TAG, `${label} edited v2`);
+        assertSameTag(byId[V1_TAG.id], V1_TAG, `${label} v1`);
+      }
+    });
+
+    /* ======================================================================
+       B3: unknown tag facts stay unknown
+       ====================================================================== */
+
+    group("B3: unknown category, evaluation and creation time stay null");
+    test("the reported file imports with null facts, not Other / Neutral / now", () => {
+      const result = C.validateReview({ version: 1, tags: [{ timestamp: 0, createdAt: "invalid" }] });
+      assert(result.ok, result.error);
+      assertEqual(result.tags.length, 1);
+      const t = result.tags[0];
+      assertEqual([t.category, t.evaluation, t.createdAt], [null, null, null]);
+      assertEqual(t.note, "", "a missing note is an empty note, as in v1.0");
+    });
+    test("missing and invalid values become null", () => {
+      const missing = C.sanitizeTag({ id: "m", timestamp: 1 });
+      assertEqual([missing.category, missing.evaluation, missing.createdAt], [null, null, null], "missing");
+      const invalid = C.sanitizeTag({ id: "i", timestamp: 1, category: "   ", evaluation: "Amazing", createdAt: "not a date" });
+      assertEqual([invalid.category, invalid.evaluation, invalid.createdAt], [null, null, null], "invalid");
+      const wrongTypes = C.sanitizeTag({ id: "w", timestamp: 1, category: 42, evaluation: null, createdAt: 1765700000000 });
+      assertEqual([wrongTypes.category, wrongTypes.evaluation, wrongTypes.createdAt], [null, null, null], "wrong types");
+    });
+    test("explicit Other and Neutral stay recorded and distinguishable from unknown", () => {
+      const explicit = C.sanitizeTag({ id: "e", timestamp: 1, category: "Other", evaluation: "Neutral", createdAt: "2026-12-14T18:30:00.000Z" });
+      const unknown = C.sanitizeTag({ id: "u", timestamp: 1 });
+      assertEqual([explicit.category, explicit.evaluation, explicit.createdAt], ["Other", "Neutral", "2026-12-14T18:30:00.000Z"]);
+      assert(explicit.category !== unknown.category && explicit.evaluation !== unknown.evaluation);
+    });
+    test("null facts survive storage and reopening", () => {
+      const review = ReviewModel.normalizeReview({ schemaVersion: 2, id: "r", tags: [{ id: "u", timestamp: 3 }] }).review;
+      const reopened = saveAndReload(saveAndReload(review, review.tags), review.tags);
+      const t = reopened.tags[0];
+      assertEqual([t.category, t.evaluation, t.createdAt], [null, null, null]);
+    });
+    test("aggregation sees an unknown evaluation as Unknown, never Neutral", () => {
+      const tags = C.validateReview({ version: 1, tags: [{ id: "u", timestamp: 0 }, { id: "n", timestamp: 1, evaluation: "Neutral" }] }).tags;
+      const counts = Aggregation.countEvaluations(tags);
+      assertEqual([counts.Neutral, counts.Unknown], [1, 1]);
+    });
+    test("tags at the same moment without a creation time sort without crashing", () => {
+      const tags = [
+        { id: "x", timestamp: 5, createdAt: null },
+        { id: "late", timestamp: 5, createdAt: "2026-12-14T18:31:00.000Z" },
+        { id: "y", timestamp: 5, createdAt: null },
+        { id: "early", timestamp: 5, createdAt: "2026-12-14T18:30:00.000Z" },
+        { id: "first", timestamp: 1, createdAt: null },
+      ];
+      assertEqual(C.sortTags(tags).map((t) => t.id), ["first", "early", "late", "x", "y"], "known times first, unknown after in their original order");
+    });
+    test("sanitizeTags sorts unknown creation times too", () => {
+      const { tags } = C.sanitizeTags([{ id: "a", timestamp: 2 }, { id: "b", timestamp: 2 }, { id: "c", timestamp: 1 }]);
+      assertEqual(tags.map((t) => t.id), ["c", "a", "b"]);
+    });
+    test("search and filters cope with an unknown category", () => {
+      const tags = [{ id: "u", timestamp: 1, category: null, evaluation: null, note: "drake" }, { id: "n", timestamp: 2, category: "Other", evaluation: "Neutral", note: "" }];
+      assertEqual(C.filterTags(tags, { search: "drake" }).map((t) => t.id), ["u"]);
+      assertEqual(C.filterTags(tags, { search: "other" }).map((t) => t.id), ["n"]);
+      assertEqual(C.filterTags(tags, { evaluation: "Neutral" }).map((t) => t.id), ["n"], "unknown is not Neutral");
+      assertEqual(C.filterTags(tags, { category: "Other" }).map((t) => t.id), ["n"], "unknown is not Other");
+    });
+
+    group("B3: exports show unknown facts as unknown");
+    const mixedTags = [
+      { id: "u", timestamp: 10, category: null, evaluation: null, note: "", createdAt: null },
+      { id: "n", timestamp: 20, category: "Other", evaluation: "Neutral", note: "", createdAt: "2026-12-14T18:30:00.000Z" },
+    ];
+    test("single-review CSV leaves unknown cells blank", () => {
+      const rows = readCsv(C.toCsv({ video: { name: "x.mp4" }, tags: mixedTags }));
+      assertEqual([rows[0].category, rows[0].evaluation, rows[0].created_at], ["", "", ""]);
+      assertEqual([rows[1].category, rows[1].evaluation, rows[1].created_at], ["Other", "Neutral", "2026-12-14T18:30:00.000Z"]);
+    });
+    test("tags.csv leaves unknown cells blank", () => {
+      const rows = readCsv(DatasetExport.toTagsCsv([{ id: "r", tags: mixedTags }]));
+      assertEqual([rows[0].category, rows[0].evaluation, rows[0].created_at], ["", "", ""]);
+      assertEqual([rows[1].category, rows[1].evaluation], ["Other", "Neutral"]);
+    });
+    test("Markdown labels unknown facts and doesn't count them as Neutral", () => {
+      const md = C.toMarkdown({ video: { name: "x.mp4" }, tags: mixedTags });
+      assert(md.includes("- Neutral: 1\n"), "only the explicit Neutral is counted");
+      assert(md.includes("- Evaluation not recorded: 1\n"), "unknown evaluations are counted separately");
+      assert(md.includes("## 00:10 — Category not recorded [Evaluation not recorded]"), md);
+      assert(!md.includes("null"), "no literal null");
+    });
+    test("display labels for unknown facts", () => {
+      assertEqual([C.categoryLabel(null), C.evaluationLabel(null)], ["Category not recorded", "Evaluation not recorded"]);
+      assertEqual([C.categoryLabel("Other"), C.evaluationLabel("Neutral")], ["Other", "Neutral"]);
+    });
+
+    /* ======================================================================
+       B4: import keeps tags that differ only in their details
+       ====================================================================== */
+
+    group("B4: tags that differ only in details are distinct");
+    const shared = { timestamp: 5, category: "Vision", evaluation: "Mistake", note: "same note", createdAt: "2026-12-14T18:30:00.000Z" };
+    test("the reported file: Minor and Critical both import into an empty review", () => {
+      const file = { schemaVersion: 2, id: "r", tags: [{ ...shared, id: "a", severity: "Minor" }, { ...shared, id: "b", severity: "Critical" }] };
+      const imported = C.validateReview(file);
+      assertEqual(imported.tags.length, 2, "the dialog count");
+      const merged = C.mergeTags([], imported.tags);
+      assertEqual([merged.added, merged.duplicates, merged.tags.length], [2, 0, 2]);
+      assertEqual(merged.tags.map((t) => t.severity).sort(), ["Critical", "Minor"]);
+    });
+    const variations = [
+      ["severity", { severity: "Minor" }, { severity: "Major" }],
+      ["severity absent vs present", {}, { severity: "Minor" }],
+      ["cause", { cause: "Overextension" }, { cause: "Poor timing" }],
+      ["cause absent vs present", {}, { cause: "Overextension" }],
+      ["consequence", { consequence: "Death" }, { consequence: "Lost objective" }],
+      ["consequence absent vs present", {}, { consequence: "Death" }],
+    ];
+    for (const [label, first, second] of variations) {
+      test(`differs only in ${label}: both kept on first import and on merge`, () => {
+        const a = C.sanitizeTag({ ...shared, id: "a", ...first });
+        const b = C.sanitizeTag({ ...shared, id: "b", ...second });
+        assertEqual(C.mergeTags([], [a, b]).tags.length, 2, "first import");
+        assertEqual(C.mergeTags([a], [b]).added, 1, "merge into a review that has the other");
+      });
+    }
+    test("importing the same file again adds nothing", () => {
+      const file = { schemaVersion: 2, id: "r", tags: [{ ...shared, id: "a", severity: "Minor" }, { ...shared, id: "b", severity: "Critical" }] };
+      const first = C.mergeTags([], C.validateReview(file).tags);
+      const again = C.mergeTags(first.tags, C.validateReview(file).tags);
+      assertEqual([again.added, again.duplicates, again.tags.length], [0, 2, 2]);
+    });
+    test("an exact copy under another id is still a duplicate", () => {
+      const a = C.sanitizeTag({ ...shared, id: "a", severity: "Minor", cause: "Poor timing" });
+      const copy = C.sanitizeTag({ ...shared, id: "copy", severity: "Minor", cause: "Poor timing" });
+      assertEqual([C.mergeTags([a], [copy]).added, C.mergeTags([], [a, copy]).tags.length], [0, 1]);
+    });
+    test("replace keeps every distinct tag", () => {
+      const file = { schemaVersion: 2, id: "r", tags: variations.flatMap(([, first, second], i) => [{ ...shared, id: `f${i}`, ...first }, { ...shared, id: `s${i}`, ...second }]) };
+      assertEqual(C.validateReview(file).tags.length, 12);
+    });
+
+    group("B4: same id, different content");
+    test("a conflicting edit of the same tag is reported and the existing one kept", () => {
+      const existing = C.sanitizeTag({ ...shared, id: "a", severity: "Minor" });
+      const incoming = C.sanitizeTag({ ...shared, id: "a", severity: "Critical", note: "edited elsewhere" });
+      const result = C.mergeTags([existing], [incoming]);
+      assertEqual([result.added, result.duplicates, result.conflicts], [0, 0, 1]);
+      assertEqual([result.tags.length, result.tags[0].severity, result.tags[0].note], [1, "Minor", "same note"]);
+    });
+    test("the same tag with the same content is a duplicate, not a conflict", () => {
+      const existing = C.sanitizeTag({ ...shared, id: "a", severity: "Minor" });
+      const result = C.mergeTags([existing], [{ ...existing }]);
+      assertEqual([result.added, result.duplicates, result.conflicts], [0, 1, 0]);
+    });
+
+    renderResults();
+  </script>
+</body>
+</html>

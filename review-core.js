@@ -103,11 +103,18 @@ const VodCore = (function () {
   /**
    * Return a new array sorted by time. Tags at the same timestamp are allowed
    * (two notes about one moment), and they keep the order they were created.
+   * Tags whose creation time is unknown (null) come after those with one, in
+   * the order they were given.
    */
   function sortTags(tags) {
     return [...tags].sort((a, b) => {
       if (a.timestamp !== b.timestamp) {
         return a.timestamp - b.timestamp;
+      }
+      const aKnown = typeof a.createdAt === "string";
+      const bKnown = typeof b.createdAt === "string";
+      if (!aKnown || !bKnown) {
+        return Number(bKnown) - Number(aKnown);
       }
       return a.createdAt.localeCompare(b.createdAt);
     });
@@ -164,7 +171,7 @@ const VodCore = (function () {
       if (category !== "all" && tag.category !== category) return false;
       if (evaluation !== "all" && tag.evaluation !== evaluation) return false;
       if (query === "") return true;
-      return tag.note.toLowerCase().includes(query) || tag.category.toLowerCase().includes(query);
+      return tag.note.toLowerCase().includes(query) || (tag.category !== null && tag.category.toLowerCase().includes(query));
     });
   }
 
@@ -258,10 +265,20 @@ const VodCore = (function () {
     return hours * 3600 + minutes * 60 + seconds;
   }
 
+  function isTimestampText(value) {
+    return typeof value === "string" && !Number.isNaN(Date.parse(value));
+  }
+
   /**
    * Check one tag from an untrusted source (localStorage or an imported
    * file) and return a clean copy, or null if it can't be used. Only known
    * fields are copied, so unexpected extra properties are dropped.
+   *
+   * A category, evaluation or creation time that is missing or invalid is
+   * unknown, so it becomes null: it is never filled in with "Other",
+   * "Neutral" or the current time, which would look like the user's choice.
+   * The tag's own edit time (updatedAt, written when a tag is edited) is kept
+   * when valid and left out otherwise; it is never made up.
    */
   function sanitizeTag(raw) {
     if (!raw || typeof raw !== "object") {
@@ -273,18 +290,32 @@ const VodCore = (function () {
     const category =
       typeof raw.category === "string" && raw.category.trim() !== ""
         ? raw.category.trim().slice(0, MAX_CATEGORY_LENGTH)
-        : "Other";
-    const hasValidDate = typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt));
+        : null;
     const hasValidId = typeof raw.id === "string" && raw.id.length > 0 && raw.id.length <= 100;
     const tag = {
       id: hasValidId ? raw.id : generateId(),
       timestamp: raw.timestamp,
       category,
-      evaluation: EVALUATIONS.includes(raw.evaluation) ? raw.evaluation : "Neutral",
+      evaluation: EVALUATIONS.includes(raw.evaluation) ? raw.evaluation : null,
       note: typeof raw.note === "string" ? raw.note.slice(0, MAX_NOTE_LENGTH) : "",
-      createdAt: hasValidDate ? raw.createdAt : new Date().toISOString(),
+      createdAt: isTimestampText(raw.createdAt) ? raw.createdAt : null,
     };
+    if (isTimestampText(raw.updatedAt)) {
+      tag.updatedAt = raw.updatedAt;
+    }
     return withTagDetails(tag, raw);
+  }
+
+  /* Labels for tag facts that weren't recorded, so they never read as a real choice. */
+  const UNKNOWN_CATEGORY_LABEL = "Category not recorded";
+  const UNKNOWN_EVALUATION_LABEL = "Evaluation not recorded";
+
+  function categoryLabel(category) {
+    return category === null || category === undefined ? UNKNOWN_CATEGORY_LABEL : category;
+  }
+
+  function evaluationLabel(evaluation) {
+    return evaluation === null || evaluation === undefined ? UNKNOWN_EVALUATION_LABEL : evaluation;
   }
 
   /**
@@ -378,36 +409,47 @@ const VodCore = (function () {
   }
 
   /**
-   * Two tags count as the same if they share an id, or if they mark the same
-   * moment with the same category, evaluation and note. This stops the same
-   * file from being imported twice and doubling every tag.
+   * True when two tags say the same thing: the same moment, category,
+   * evaluation and note, and the same optional details (a detail that one
+   * tag has and the other doesn't counts as a difference).
    */
-  function isDuplicateTag(a, b) {
-    if (a.id === b.id) {
-      return true;
-    }
+  function hasSameContent(a, b) {
     return (
       Math.abs(a.timestamp - b.timestamp) < 0.01 &&
       a.category === b.category &&
       a.evaluation === b.evaluation &&
-      a.note.trim() === b.note.trim()
+      a.note.trim() === b.note.trim() &&
+      a.severity === b.severity &&
+      a.cause === b.cause &&
+      a.consequence === b.consequence
     );
   }
 
-  /** Add incoming tags that aren't already present. */
+  /**
+   * Add incoming tags that aren't already present. An incoming tag is a
+   * duplicate when a tag with the same content is already there (whatever
+   * its id), which stops the same file from being imported twice and
+   * doubling every tag. A tag with the same id but different content is a
+   * conflict (the same tag edited in two places): the existing version is
+   * kept and the conflict is counted, so the caller can report it.
+   * Returns { tags, added, duplicates, conflicts }.
+   */
   function mergeTags(existingTags, incomingTags) {
     const merged = [...existingTags];
     let added = 0;
     let duplicates = 0;
+    let conflicts = 0;
     for (const tag of incomingTags) {
-      if (merged.some((existing) => isDuplicateTag(existing, tag))) {
+      if (merged.some((existing) => hasSameContent(existing, tag))) {
         duplicates += 1;
+      } else if (merged.some((existing) => existing.id === tag.id)) {
+        conflicts += 1;
       } else {
         merged.push(tag);
         added += 1;
       }
     }
-    return { tags: sortTags(merged), added, duplicates };
+    return { tags: sortTags(merged), added, duplicates, conflicts };
   }
 
   /* ---------- Summary and export ---------- */
@@ -415,7 +457,8 @@ const VodCore = (function () {
   function summarizeTags(tags) {
     const byCategory = {};
     for (const tag of tags) {
-      byCategory[tag.category] = (byCategory[tag.category] || 0) + 1;
+      const name = categoryLabel(tag.category);
+      byCategory[name] = (byCategory[name] || 0) + 1;
     }
     // If several categories share the top count, report the tie instead of
     // picking one arbitrarily.
@@ -427,6 +470,7 @@ const VodCore = (function () {
       mistakes: tags.filter((t) => t.evaluation === "Mistake").length,
       goodPlays: tags.filter((t) => t.evaluation === "Good Play").length,
       neutral: tags.filter((t) => t.evaluation === "Neutral").length,
+      unknownEvaluation: tags.filter((t) => !EVALUATIONS.includes(t.evaluation)).length,
       byCategory,
       mostFrequentCategory,
       isTopCategoryTied: topCategories.length > 1,
@@ -458,8 +502,11 @@ const VodCore = (function () {
       `- Good Plays: ${summary.goodPlays}`,
       `- Neutral: ${summary.neutral}`,
     ];
+    if (summary.unknownEvaluation > 0) {
+      lines.push(`- ${UNKNOWN_EVALUATION_LABEL}: ${summary.unknownEvaluation}`);
+    }
     for (const tag of review.tags) {
-      lines.push("", `## ${formatTime(tag.timestamp)} — ${tag.category} [${tag.evaluation}]`, "");
+      lines.push("", `## ${formatTime(tag.timestamp)} — ${categoryLabel(tag.category)} [${evaluationLabel(tag.evaluation)}]`, "");
       lines.push(tag.note.trim() !== "" ? tag.note.trim() : "_No note._");
     }
     return lines.join("\n") + "\n";
@@ -480,15 +527,20 @@ const VodCore = (function () {
     return text;
   }
 
+  /** Like escapeCsvField, but an unknown (null) value is an empty cell. */
+  function csvCell(value) {
+    return value === null || value === undefined ? "" : escapeCsvField(value);
+  }
+
   function toCsv(review) {
     const header = ["time", "seconds", "category", "evaluation", "note", "created_at"];
     const rows = review.tags.map((tag) => [
       escapeCsvField(formatTime(tag.timestamp)),
       tag.timestamp.toFixed(3),
-      escapeCsvField(tag.category),
-      escapeCsvField(tag.evaluation),
+      csvCell(tag.category),
+      csvCell(tag.evaluation),
       escapeCsvField(tag.note),
-      escapeCsvField(tag.createdAt),
+      csvCell(tag.createdAt),
     ]);
     return [header, ...rows].map((row) => row.join(",")).join("\r\n") + "\r\n";
   }
@@ -518,6 +570,8 @@ const VodCore = (function () {
     escapeCsvField,
     getExportFileName,
     getCategoryColor,
+    categoryLabel,
+    evaluationLabel,
     formatTime,
     clampTime,
     generateId,

@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOD Tagger app regression tests</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #121316; color: #e8e9ec; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 18px; }
+    #summary { margin: 0 0 16px; font-weight: 600; }
+    .pass { color: #4cc38a; }
+    .fail { color: #ef6b6b; }
+    .pending { color: #e2b553; }
+    ol { padding-left: 20px; }
+    li { margin: 2px 0; }
+    li pre { margin: 4px 0 8px; padding: 8px; background: #1a1c20; color: #f2b3b3; white-space: pre-wrap; }
+    h2 { margin: 18px 0 4px; font-size: 14px; color: #9a9fab; }
+    iframe.app { position: absolute; left: -10000px; top: 0; width: 1280px; height: 800px; border: 0; }
+  </style>
+</head>
+<body>
+  <h1>VOD Tagger app regression tests</h1>
+  <p>Release blockers from the v1.5.0 review, tested in the real app (<code>index.html</code>). Each test opens the app in its own frame and swaps in an in-memory storage once the app has started (startup only reads settings and the saved-review list), so the tests never change reviews saved in this browser. Each test loads a short clip recorded on the spot. Takes about half a minute. Needs <code>http://</code>: browsers don't let a page look inside a frame opened from <code>file://</code>.</p>
+  <p id="summary">Running…</p>
+  <div id="results"></div>
+
+  <script src="test-runner.js"></script>
+  <script>
+    "use strict";
+
+    /* ---------- Async tests on top of test-runner.js ---------- */
+
+    const queue = [];
+    function asyncTest(name, fn) {
+      queue.push({ group: currentGroup, name, fn });
+    }
+    async function runQueue() {
+      for (const { group: groupName, name, fn } of queue) {
+        try {
+          await fn();
+          results.push({ group: groupName, name, status: "pass" });
+        } catch (error) {
+          results.push({ group: groupName, name, status: "fail", message: error && (error.message || String(error)) });
+        }
+      }
+      renderResults();
+    }
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    async function waitFor(check, what, timeout = 10000) {
+      const start = Date.now();
+      while (!check()) {
+        if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${what}`);
+        await sleep(25);
+      }
+    }
+
+    /* ---------- In-memory storage with failures on demand ---------- */
+
+    class FakeStorage {
+      constructor(entries = {}) {
+        this.map = new Map(Object.entries(entries));
+        this.log = [];
+        this.failSet = null;    // (key) => true to throw QuotaExceededError
+        this.failRemove = null; // (key) => true to throw
+      }
+      get length() { return this.map.size; }
+      key(i) { return [...this.map.keys()][i] ?? null; }
+      getItem(key) { return this.map.has(key) ? this.map.get(key) : null; }
+      setItem(key, value) {
+        this.log.push(["set", key]);
+        if (this.failSet && this.failSet(key)) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        this.map.set(key, String(value));
+      }
+      removeItem(key) {
+        this.log.push(["remove", key]);
+        if (this.failRemove && this.failRemove(key)) throw new DOMException("Removing failed.", "UnknownError");
+        this.map.delete(key);
+      }
+      clear() { this.map.clear(); }
+      sessionWrites() { return this.log.filter(([, key]) => key.startsWith(SESSION_PREFIX)); }
+    }
+
+    const SESSION_PREFIX = "vod-tagger:session:";
+    const isSessionKey = (key) => key.startsWith(SESSION_PREFIX) && !key.endsWith(":backup");
+    const isBackupKey = (key) => key.startsWith(SESSION_PREFIX) && key.endsWith(":backup");
+
+    /* ---------- The app in a frame ---------- */
+
+    let clipFile = null;
+    let clipDuration = null;
+    let videoKey = null;
+
+    async function recordClip() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 32;
+      const ctx = canvas.getContext("2d");
+      let frame = 0;
+      const timer = setInterval(() => {
+        ctx.fillStyle = `hsl(${(frame++ * 40) % 360}, 70%, 50%)`;
+        ctx.fillRect(0, 0, 32, 32);
+      }, 40);
+      const recorder = new MediaRecorder(canvas.captureStream(25), { mimeType: "video/webm" });
+      const chunks = [];
+      recorder.ondataavailable = (event) => chunks.push(event.data);
+      const stopped = new Promise((resolve) => (recorder.onstop = resolve));
+      recorder.start();
+      await sleep(1200);
+      recorder.stop();
+      await stopped;
+      clearInterval(timer);
+      return new File(chunks, "app-test.webm", { type: "video/webm", lastModified: 1765700000000 });
+    }
+
+    /** Open index.html in a new frame using `storage` in place of localStorage. */
+    async function openApp(storage) {
+      const frame = document.createElement("iframe");
+      frame.className = "app";
+      frame.src = "../index.html";
+      const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+      document.body.append(frame);
+      await loaded;
+      const win = frame.contentWindow;
+      // On a cold cache the first load event can belong to the frame's initial blank page.
+      await waitFor(() => typeof win.loadVideo === "function" && win.document.readyState === "complete", "the app to load");
+      Object.defineProperty(win, "localStorage", { value: storage, configurable: true });
+      // Capture downloads instead of saving files.
+      win.__downloads = [];
+      win.eval("downloadFile = (content, name) => window.__downloads.push({ content, name });");
+      const $ = (id) => win.document.getElementById(id);
+      return {
+        win,
+        $,
+        state: () => win.eval("state"),
+        core: () => win.eval("VodCore"),
+        text: (id) => $(id).textContent,
+        close: () => frame.remove(),
+      };
+    }
+
+    async function openWithClip(storage) {
+      const app = await openApp(storage);
+      app.win.loadVideo(clipFile);
+      await waitFor(() => app.state().isVideoReady, "the video to be ready");
+      await sleep(200);
+      return app;
+    }
+
+    /* ---------- Fixtures ---------- */
+
+    // A tag as v1.0 saved it after its note was edited, and one never edited.
+    const EDITED_TAG = { id: "d8836255-54a5-445e-b996-e8b8800c438d", timestamp: 0, category: "Other", evaluation: "Neutral", note: "edited note", createdAt: "2026-12-18T07:17:01.409Z", updatedAt: "2026-12-18T07:17:05.513Z" };
+    const PLAIN_TAG = { id: "plain-1", timestamp: 0.5, category: "Vision", evaluation: "Mistake", note: "", createdAt: "2026-12-18T07:16:00.000Z" };
+
+    function v1Record(duration) {
+      return {
+        version: 1,
+        video: { name: clipFile.name, size: clipFile.size, lastModified: clipFile.lastModified, duration },
+        tags: [EDITED_TAG, PLAIN_TAG],
+        updatedAt: "2026-12-18T07:17:05.513Z",
+      };
+    }
+
+    function assertSameTag(actual, expected, label) {
+      assert(actual, `${label}: tag missing`);
+      for (const field of ["id", "timestamp", "category", "evaluation", "note", "createdAt", "updatedAt", "severity", "cause", "consequence"]) {
+        assertEqual(field in actual, field in expected, `${label}: "${field}" present`);
+        if (field in expected) assertEqual(actual[field], expected[field], `${label}: ${field}`);
+      }
+    }
+
+    const stored = (storage) => JSON.parse(storage.getItem(videoKey));
+
+    /* ======================================================================
+       B2: opening a v1 review doesn't rewrite it
+       ====================================================================== */
+
+    group("B2: opening a v1 review leaves storage untouched");
+    for (const [label, duration] of [["missing (null) duration", () => null], ["matching duration", () => clipDuration], ["different duration", () => 999.5]]) {
+      asyncTest(`${label}: byte-identical, zero session writes`, async () => {
+        const seeded = JSON.stringify(v1Record(duration()));
+        const storage = new FakeStorage({ [videoKey]: seeded });
+        const app = await openWithClip(storage);
+        try {
+          assertEqual(storage.getItem(videoKey), seeded, "stored text");
+          assertEqual(storage.sessionWrites(), [], "session writes");
+          assertEqual(app.state().video.duration, clipDuration, "detected length kept in memory");
+        } finally {
+          app.close();
+        }
+      });
+    }
+    asyncTest("history and every export write nothing", async () => {
+      const seeded = JSON.stringify(v1Record(null));
+      const storage = new FakeStorage({ [videoKey]: seeded });
+      const app = await openWithClip(storage);
+      try {
+        app.win.openHistory();
+        for (const kind of ["json", "reviews", "tags"]) app.win.exportDataset(kind);
+        app.$("history-dialog").close();
+        for (const format of ["json", "md", "csv"]) app.win.exportReview(format);
+        assertEqual(app.win.__downloads.length, 6, "downloads made");
+        assertEqual(storage.getItem(videoKey), seeded, "stored text");
+        assertEqual(storage.sessionWrites(), [], "session writes");
+        const exported = JSON.parse(app.win.__downloads[3].content);
+        assertEqual(exported.video.duration, clipDuration, "the export uses the detected length");
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("the first real edit writes a v2 record at the same key, keeping every tag field", async () => {
+      const storage = new FakeStorage({ [videoKey]: JSON.stringify(v1Record(null)) });
+      const app = await openWithClip(storage);
+      try {
+        app.win.toggleReviewStatus();
+        const record = stored(storage);
+        assertEqual([record.schemaVersion, record.id, record.status], [2, videoKey.slice(SESSION_PREFIX.length), "completed"]);
+        assertEqual(Object.values(record.metadata).every((value) => value === null), true, "metadata all unknown");
+        assertEqual([record.createdAt, record.reviewedSeconds], [null, null], "not guessed");
+        assertEqual(record.video.duration, clipDuration, "detected length saved with the edit");
+        const byId = Object.fromEntries(record.tags.map((t) => [t.id, t]));
+        assertSameTag(byId[EDITED_TAG.id], EDITED_TAG, "edited tag");
+        assertSameTag(byId[PLAIN_TAG.id], PLAIN_TAG, "plain tag");
+        assertEqual(storage.sessionWrites().length, 1, "one write");
+      } finally {
+        app.close();
+      }
+    });
+
+    /* ======================================================================
+       B1: tag edit times in the app
+       ====================================================================== */
+
+    group("B1: tag edit times in the app");
+    asyncTest("editing a tag records its edit time, and it survives a reload", async () => {
+      const storage = new FakeStorage({ [videoKey]: JSON.stringify(v1Record(clipDuration)) });
+      let app = await openWithClip(storage);
+      app.win.updateTag(PLAIN_TAG.id, { category: "Vision", evaluation: "Mistake", note: "now with a note" }, { severity: "Major" });
+      const editedAt = stored(storage).tags.find((t) => t.id === PLAIN_TAG.id).updatedAt;
+      app.close();
+      assert(typeof editedAt === "string" && !Number.isNaN(Date.parse(editedAt)), "edit time saved");
+      app = await openWithClip(storage);
+      try {
+        const tags = Object.fromEntries(app.state().tags.map((t) => [t.id, t]));
+        assertEqual(tags[PLAIN_TAG.id].updatedAt, editedAt, "edited in v1.5");
+        assertSameTag(tags[EDITED_TAG.id], EDITED_TAG, "edited in v1.0");
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("Replace from a v1.0 export keeps the edit time", async () => {
+      const storage = new FakeStorage({ [videoKey]: JSON.stringify(v1Record(clipDuration)) });
+      const app = await openWithClip(storage);
+      try {
+        app.win.openImportDialog(app.core().validateReview({ ...v1Record(clipDuration), exportedAt: "2026-12-18T07:18:00.000Z" }));
+        app.$("import-replace").click();
+        const byId = Object.fromEntries(stored(storage).tags.map((t) => [t.id, t]));
+        assertSameTag(byId[EDITED_TAG.id], EDITED_TAG, "replaced");
+        app.win.exportReview("json");
+        const exported = JSON.parse(app.win.__downloads.pop().content);
+        assertSameTag(exported.tags.find((t) => t.id === EDITED_TAG.id), EDITED_TAG, "exported");
+      } finally {
+        app.close();
+      }
+    });
+
+    /* ======================================================================
+       B3: unknown tag facts in the app
+       ====================================================================== */
+
+    group("B3: unknown tag facts in the app");
+    asyncTest("an imported tag with unknown facts is shown as unknown and stays unknown", async () => {
+      const storage = new FakeStorage();
+      let app = await openWithClip(storage);
+      app.win.openImportDialog(app.core().validateReview({ version: 1, tags: [{ timestamp: 0, createdAt: "invalid" }] }));
+      app.$("import-merge").click();
+      const tag = stored(storage).tags[0];
+      assertEqual([tag.category, tag.evaluation, tag.createdAt], [null, null, null], "stored");
+      const item = app.$("tags").querySelector(".tag-item");
+      assert(item.textContent.includes("Category not recorded"), item.textContent);
+      assert(item.textContent.includes("Evaluation not recorded"), item.textContent);
+      assert(!/null|Neutral/.test(item.textContent), `no invented values: ${item.textContent}`);
+      app.win.exportReview("csv");
+      const row = app.win.__downloads.pop().content.trim().split("\r\n")[1];
+      assertEqual(row, "00:00,0.000,,,,", "blank category, evaluation, note and created_at");
+      app.close();
+      app = await openWithClip(storage);
+      try {
+        const reopened = app.state().tags[0];
+        assertEqual([reopened.category, reopened.evaluation, reopened.createdAt], [null, null, null], "reopened");
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("editing only the note of an unknown tag doesn't fill in Other or Neutral", async () => {
+      const storage = new FakeStorage();
+      const app = await openWithClip(storage);
+      try {
+        app.win.openImportDialog(app.core().validateReview({ version: 1, tags: [{ id: "u", timestamp: 0 }] }));
+        app.$("import-merge").click();
+        app.win.editTag("u");
+        app.$("note-input").value = "added later";
+        app.win.saveEditor();
+        const tag = stored(storage).tags[0];
+        assertEqual([tag.note, tag.category, tag.evaluation], ["added later", null, null]);
+      } finally {
+        app.close();
+      }
+    });
+
+    /* ======================================================================
+       B4: import keeps tags that differ only in details
+       ====================================================================== */
+
+    group("B4: import in the app");
+    const shared = { timestamp: 0.5, category: "Vision", evaluation: "Mistake", note: "same", createdAt: "2026-12-14T18:30:00.000Z" };
+    const twoTagFile = { schemaVersion: 2, id: "other", tags: [{ ...shared, id: "a", severity: "Minor" }, { ...shared, id: "b", severity: "Critical" }] };
+    asyncTest("the dialog's count is what gets stored, and a repeat import adds nothing", async () => {
+      const storage = new FakeStorage();
+      const app = await openWithClip(storage);
+      try {
+        app.win.openImportDialog(app.core().validateReview(twoTagFile));
+        assert(app.text("import-summary").startsWith("This file has 2 tags"), app.text("import-summary"));
+        app.$("import-merge").click();
+        assertEqual(stored(storage).tags.map((t) => t.severity).sort(), ["Critical", "Minor"], "stored");
+        app.win.openImportDialog(app.core().validateReview(twoTagFile));
+        app.$("import-merge").click();
+        assertEqual(stored(storage).tags.length, 2, "after a repeat import");
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("a same-id conflict is reported, and the existing tag is kept", async () => {
+      const storage = new FakeStorage();
+      const app = await openWithClip(storage);
+      try {
+        app.win.openImportDialog(app.core().validateReview(twoTagFile));
+        app.$("import-merge").click();
+        const conflicting = { schemaVersion: 2, id: "other", tags: [{ ...shared, id: "a", severity: "Major", note: "edited elsewhere" }] };
+        app.win.openImportDialog(app.core().validateReview(conflicting));
+        app.$("import-merge").click();
+        assert(/same id/i.test(app.text("toast-text")), `toast: ${app.text("toast-text")}`);
+        const a = stored(storage).tags.find((t) => t.id === "a");
+        assertEqual([a.severity, a.note], ["Minor", "same"]);
+      } finally {
+        app.close();
+      }
+    });
+
+    /* ======================================================================
+       B5: storage failures are reported truthfully
+       ====================================================================== */
+
+    group("B5: a failed save");
+    asyncTest("control: marking an empty review complete saves it and says so", async () => {
+      const storage = new FakeStorage();
+      const app = await openWithClip(storage);
+      try {
+        app.win.toggleReviewStatus();
+        assertEqual(stored(storage).status, "completed");
+        assertEqual(app.text("save-status"), "Saved in browser");
+        assert(/saved/i.test(app.text("toast-text")), app.text("toast-text"));
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("storage full: the header, toast and export tell the truth; retry then reload keeps it", async () => {
+      const storage = new FakeStorage();
+      storage.failSet = isSessionKey;
+      let app = await openWithClip(storage);
+      app.win.toggleReviewStatus();
+      assertEqual(storage.getItem(videoKey), null, "nothing stored");
+      assertEqual(app.text("save-status"), "Not saved");
+      const toast = app.text("toast-text");
+      assert(/not saved/i.test(toast) && !/saved as/i.test(toast), `toast: ${toast}`);
+      assertEqual(app.state().status, "completed", "kept in memory");
+      assertEqual(app.$("export-btn").disabled, false, "export available with zero tags");
+      app.win.exportReview("json");
+      const recovered = JSON.parse(app.win.__downloads.pop().content);
+      assertEqual([recovered.status, recovered.tags], ["completed", []], "JSON recovery copy");
+      assertEqual(app.$("save-retry").hidden, false, "retry offered");
+      // Storage works again: retry.
+      storage.failSet = null;
+      app.$("save-retry").click();
+      assertEqual(stored(storage).status, "completed", "saved on retry");
+      assertEqual(app.text("save-status"), "Saved in browser");
+      assert(app.$("save-retry").hidden, "retry hidden again");
+      app.close();
+      app = await openWithClip(storage);
+      try {
+        assertEqual(app.state().status, "completed", "after reload");
+      } finally {
+        app.close();
+      }
+    });
+
+    group("B5: a failed removal");
+    asyncTest("reopening a clean review when removal fails says so and leaves the entry; retry removes it", async () => {
+      const video = { name: clipFile.name, size: clipFile.size, lastModified: clipFile.lastModified, duration: clipDuration };
+      const record = { schemaVersion: 2, id: "rev-clean", video, metadata: {}, status: "completed", reviewedSeconds: null, tags: [], createdAt: null, updatedAt: "2026-12-18T07:00:00.000Z" };
+      const seeded = JSON.stringify(record);
+      const storage = new FakeStorage({ [videoKey]: seeded });
+      storage.failRemove = isSessionKey;
+      const app = await openWithClip(storage);
+      try {
+        app.win.toggleReviewStatus();
+        assertEqual(storage.getItem(videoKey), seeded, "entry still there, unchanged");
+        assertEqual(app.text("save-status"), "Not saved");
+        assert(/couldn't|not saved/i.test(app.text("toast-text")), `toast: ${app.text("toast-text")}`);
+        storage.failRemove = null;
+        app.$("save-retry").click();
+        assertEqual(storage.getItem(videoKey), null, "removed on retry");
+        assertEqual(app.text("save-status"), "Saved in browser");
+      } finally {
+        app.close();
+      }
+    });
+
+    group("B5: damaged saved data");
+    asyncTest("control: a backup is kept and the banner says so", async () => {
+      const storage = new FakeStorage({ [videoKey]: "{not json" });
+      const app = await openWithClip(storage);
+      try {
+        assertEqual(storage.getItem(`${videoKey}:backup`), "{not json");
+        assert(/backup copy was kept/i.test(app.text("banner-text")), app.text("banner-text"));
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("backup fails: the banner says so and the damaged entry is never overwritten", async () => {
+      const storage = new FakeStorage({ [videoKey]: "{not json" });
+      storage.failSet = isBackupKey;
+      let app = await openWithClip(storage);
+      assertEqual(storage.getItem(`${videoKey}:backup`), null, "no backup");
+      const banner = app.text("banner-text");
+      assert(/couldn't be made|couldn't be backed up/i.test(banner) && !/backup copy was kept/i.test(banner), `banner: ${banner}`);
+      assertEqual(app.text("save-status"), "Not saved", "header");
+      app.win.addTag(app.core().createTag({ timestamp: 0.25, category: "Vision", evaluation: "Mistake", note: "new work" }));
+      assertEqual(storage.getItem(videoKey), "{not json", "damaged entry preserved");
+      assertEqual(app.state().tags.length, 1, "new tag kept in memory");
+      assertEqual(app.$("export-btn").disabled, false, "export available");
+      // Storage works again: retry backs up first, then saves.
+      storage.failSet = null;
+      app.$("save-retry").click();
+      assertEqual(storage.getItem(`${videoKey}:backup`), "{not json", "backup made on retry");
+      assertEqual(stored(storage).tags[0].note, "new work", "saved on retry");
+      app.close();
+      app = await openWithClip(storage);
+      try {
+        assertEqual(app.state().tags.map((t) => t.note), ["new work"], "after reload");
+      } finally {
+        app.close();
+      }
+    });
+
+    /* ---------- Run ---------- */
+
+    (async () => {
+      if (location.protocol === "file:") {
+        const summary = document.getElementById("summary");
+        summary.textContent = "Not run: open this page over http:// (for example python -m http.server, then http://localhost:8000/tests/app-regression-test.html).";
+        summary.className = "pending";
+        document.title = `SKIPPED · ${document.title}`;
+        window.testResults = { passed: 0, failed: 0, pending: 0, total: 0, skipped: true };
+        return;
+      }
+      try {
+        clipFile = await recordClip();
+        videoKey = `${SESSION_PREFIX}${clipFile.name}|${clipFile.size}|${clipFile.lastModified}`;
+        const probe = await openWithClip(new FakeStorage());
+        clipDuration = probe.state().video.duration;
+        probe.close();
+      } catch (error) {
+        results.push({ group: "Setup", name: "record a test clip and open the app", status: "fail", message: error.message });
+        renderResults();
+        return;
+      }
+      await runQueue();
+    })();
+  </script>
+</body>
+</html>

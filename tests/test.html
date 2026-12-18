@@ -294,16 +294,17 @@
       assertEqual(result.skipped, 5, "4 invalid + 1 repeated id");
       assertEqual(result.video, null, "missing video metadata is allowed");
     });
-    test("drops unknown fields and fixes bad values", () => {
+    test("drops unknown fields", () => {
       const clean = C.sanitizeTag({
-        id: "x", timestamp: 3, category: "", evaluation: "Amazing", note: 42,
-        createdAt: "not a date", onclick: "alert(1)",
+        id: "x", timestamp: 3, category: "Vision", evaluation: "Mistake", note: "",
+        createdAt: "2026-12-14T18:30:00.000Z", onclick: "alert(1)",
       });
       assertEqual(Object.keys(clean).sort(), ["category", "createdAt", "evaluation", "id", "note", "timestamp"]);
-      assertEqual(clean.category, "Other");
-      assertEqual(clean.evaluation, "Neutral");
-      assertEqual(clean.note, "");
-      assert(!Number.isNaN(Date.parse(clean.createdAt)));
+    });
+    test("unknown or invalid values become null, never invented", () => {
+      const clean = C.sanitizeTag({ id: "x", timestamp: 3, category: "", evaluation: "Amazing", note: 42, createdAt: "not a date" });
+      assertEqual([clean.category, clean.evaluation, clean.createdAt], [null, null, null]);
+      assertEqual(clean.note, "", "a missing note is an empty note");
     });
     test("HTML in notes is kept as plain text, not removed", () => {
       const clean = C.sanitizeTag(makeTag(1, { note: "<img src=x onerror=alert(1)>" }));

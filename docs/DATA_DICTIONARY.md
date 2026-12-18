@@ -17,7 +17,7 @@ Status: current for v1.5.0. The app saves and exports version 2 records, imports
 | Key | Contents |
 |---|---|
 | `vod-tagger:session:<video id>` | One review (JSON) |
-| `vod-tagger:session:<video id>:backup` | Raw copy of a review that couldn't be parsed. Ignored by analytics. |
+| `vod-tagger:session:<video id>:backup` | Raw copy of a review that couldn't be parsed. Ignored by analytics. If the copy can't be written (e.g. storage is full), the unreadable entry is left in place and isn't replaced until a copy has been made. |
 | `vod-tagger:settings` | UI settings. Ignored by analytics. |
 
 `<video id>` is `name|size|lastModified` of the local video file. See the README for its limitations.
@@ -69,15 +69,16 @@ Status: current for v1.5.0. The app saves and exports version 2 records, imports
 |---|---|---|
 | `id` | string | Unique within a review |
 | `timestamp` | number ≥ 0 | Seconds into the video. Tags after the end of the video are kept but reported as a warning. |
-| `category` | string | Default list in `review-core.js` (`CATEGORIES`); other values are allowed, up to 40 characters |
-| `evaluation` | `"Mistake"`, `"Good Play"`, `"Neutral"` | Invalid values become `"Neutral"` when read |
+| `category` | string or null | Default list in `review-core.js` (`CATEGORIES`); other values are allowed, up to 40 characters. null when not recorded (missing or blank in an imported file); shown as "Category not recorded", never as `"Other"` |
+| `evaluation` | `"Mistake"`, `"Good Play"`, `"Neutral"` or null | null when missing or invalid in an imported file; shown as "Evaluation not recorded" and counted as Unknown, never as `"Neutral"` |
 | `note` | string | Up to 2000 characters; may be empty |
-| `createdAt` | ISO 8601 timestamp | |
+| `createdAt` | ISO 8601 timestamp or null | null when missing or invalid in an imported file (never set to the import time) |
+| `updatedAt` | optional ISO 8601 timestamp | When the tag itself was last edited (v1.0 and v1.5 both write it on edit). Different from the review's `updatedAt`. Omitted when the tag was never edited or the value is invalid; never filled in |
 | `severity` | optional: `"Minor"`, `"Moderate"`, `"Major"`, `"Critical"` | Omitted when not recorded |
 | `cause` | optional string | Suggested values in `CAUSES`; custom text allowed, up to 60 characters |
 | `consequence` | optional string | Suggested values in `CONSEQUENCES`; custom text allowed, up to 60 characters |
 
-The optional tag fields are omitted entirely (not set to null) when they weren't recorded, so tags from v1.0 keep exactly the same shape.
+The optional tag fields are omitted entirely (not set to null) when they weren't recorded, so tags from v1.0 keep exactly the same shape. Tags made in the app always have a category, an evaluation and a creation time; null only comes from imported or hand-edited files.
 
 ## Version 1 to version 2
 
@@ -92,11 +93,13 @@ The optional tag fields are omitted entirely (not set to null) when they weren't
 
 ### When version 1 records become version 2
 
-Reading a review doesn't change storage, with one exception: when a review with tags or a completed status is opened and its stored video length is missing or different, the length is saved. That save doesn't change `updatedAt`, which only records changes the user made. Otherwise a version 1 record is rewritten as version 2 the first time the review is saved again (a tag is added, edited or deleted, or the review is marked complete or reopened). It keeps the video id as its review id, and every value version 1 didn't record stays null.
+Reading or opening a review never changes storage, even when the video's length is missing from the record or differs from the file: the detected length is kept in memory (and used by exports) and saved with the next change. A version 1 record is rewritten as version 2 the first time the review is saved again (a tag is added, edited or deleted, a match detail is changed, or the review is marked complete or reopened). It keeps the video id as its review id, every tag keeps all its fields (including its own `updatedAt`), and every value version 1 didn't record stays null.
 
 Builds between v1.0 and the first version 2 build wrote an optional `status` into version 1 records. That field is still read.
 
 Files exported by v1.0 (`version: 1`) and by later builds (`schemaVersion: 2`) can both be imported. An import adds or replaces tags only; the imported file's metadata and status are not applied to the open review. Dataset files (below) can't be imported yet.
+
+When importing merges tags, an incoming tag is skipped as a duplicate when a tag with the same content is already there: same time (within 0.01 s), category, evaluation, note, severity, cause and consequence, whatever its id. A tag with the same id but different content (the same tag edited somewhere else) is not imported; the review's own version is kept and the import message says how many such conflicts there were.
 
 ### Which reviews are stored
 
@@ -122,7 +125,7 @@ One row per review. Columns: `review_id`, `title`, `game`, `match_date`, `result
 
 ### `vod-tagger-tags-YYYY-MM-DD.csv`
 
-One row per tag. `review_id` links each tag to its row in the reviews file. Columns: `review_id`, `tag_id`, `timestamp_seconds`, `time` (mm:ss), `category`, `evaluation`, `severity`, `cause`, `consequence`, `note`, `created_at`. A review with no tags has no rows here but still has its row in the reviews file.
+One row per tag. `review_id` links each tag to its row in the reviews file. Columns: `review_id`, `tag_id`, `timestamp_seconds`, `time` (mm:ss), `category`, `evaluation`, `severity`, `cause`, `consequence`, `note`, `created_at`. A review with no tags has no rows here but still has its row in the reviews file. A tag's own edit time (`updatedAt`) is in the JSON exports only.
 
 ### CSV rules (both files)
 

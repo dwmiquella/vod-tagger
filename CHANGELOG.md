@@ -27,8 +27,12 @@ Adds match details, tag details, a review history and exports across many review
 ### Fixed
 
 - A review marked complete with no tags is no longer deleted.
-- Opening a review no longer rewrites it in storage or changes its last-edited time.
+- Opening a review no longer rewrites it in storage or changes its last-edited time, even when the saved video length is missing or different. A review saved by v1.0 stays byte-for-byte as it was until it's changed.
 - Imported tags keep their optional details instead of losing them.
+- A tag's own edit time (`updatedAt`, written by v1.0 and v1.5 when a tag is edited) is kept when a review is reloaded, upgraded, imported or exported, instead of being dropped.
+- A tag's category, evaluation or creation time that is missing or invalid in an imported file stays unknown, shown as "not recorded", instead of becoming "Other", "Neutral" or the time of the import.
+- Importing tags that differ only in severity, cause or consequence keeps all of them instead of dropping all but one. A tag with the same id but different content is reported, and the review's own version is kept.
+- When the browser can't save (for example, storage is full), messages no longer say the review was saved, a **Retry save** button appears, and the review can be exported as JSON even with no tags. If damaged saved data can't be backed up, the message says so and the damaged entry isn't overwritten.
 - The start screen scrolls instead of cutting off its top when the content is taller than the video area.
 - Header buttons no longer overflow on tablet widths.
 

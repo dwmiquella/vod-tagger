@@ -1215,6 +1215,19 @@ kbd {
   color: #b0b6c2;
 }
 
+/* Not recorded in an imported file: outlined, so it can't be mistaken for Neutral. */
+.eval-unknown {
+  border: 1px dashed var(--text-muted);
+  color: var(--text-muted);
+  font-weight: 500;
+  font-style: italic;
+  line-height: 16px;
+}
+
+.tag-category.is-unknown {
+  font-style: italic;
+}
+
 .tag-note {
   display: block;
   margin: 4px 0 0;
