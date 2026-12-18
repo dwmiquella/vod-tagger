@@ -239,3 +239,5 @@ This project was built with AI coding assistants.
 **v1.0.** I wrote the product specification: the problem, features, design direction, milestones and constraints. The assistant generated most of the code, tests and documentation from that specification, milestone by milestone, and tested each milestone in a browser. I independently reviewed and tested the generated code.
 
 **v1.5.** I set the requirements and approved every push. The assistant wrote most of the code again: the review model and storage format, the upgrade from v1.0 records, import and export, match details, tag details, review history. I wrote the analysis functions in `analytics/aggregation.js` (counting evaluations and mistakes, grouping by category, category distribution, and the cross-review totals and category prevalence), the test pages and the documentation.
+
+Before release, a second AI assistant independently reviewed and tested v1.5.0.
