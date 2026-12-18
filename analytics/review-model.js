@@ -125,6 +125,11 @@ const ReviewModel = (function () {
     return { ok: true, review, skippedTags: skipped, warnings };
   }
 
+  /** True when at least one match detail has been filled in. */
+  function hasMetadata(metadata) {
+    return Boolean(metadata) && Object.values(metadata).some((value) => value !== null);
+  }
+
   /**
    * A new, empty review for a video that has nothing saved. `now` is an ISO
    * timestamp, passed in so tests can fix it.
@@ -208,6 +213,8 @@ const ReviewModel = (function () {
     REVIEW_STATUSES,
     cleanDate,
     normalizeReview,
+    cleanMetadata,
+    hasMetadata,
     createReview,
     buildRecord,
     loadAllReviews,

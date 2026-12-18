@@ -174,6 +174,65 @@
         </button>
       </div>
 
+      <details id="details-panel" class="summary-panel details-panel" hidden>
+        <summary class="summary-toggle">Match details <span id="details-hint" class="details-hint"></span></summary>
+        <form id="details-form" class="summary-body details-form" novalidate>
+          <p class="summary-note details-intro">All optional. Leave blank anything you don't know: blank fields are saved as unknown, never guessed.</p>
+          <div class="details-grid">
+            <label class="field field-wide">Title
+              <input type="text" name="title" class="input" maxlength="80" autocomplete="off" placeholder="e.g. Ranked game 3">
+            </label>
+            <label class="field">Game
+              <input type="text" name="game" class="input" maxlength="80" list="game-suggestions" autocomplete="off">
+            </label>
+            <label class="field">Match date
+              <input type="date" name="matchDate" class="input">
+            </label>
+            <label class="field">Result
+              <select name="result" class="select">
+                <option value="">Unknown</option>
+                <option value="Win">Win</option>
+                <option value="Loss">Loss</option>
+                <option value="Remake">Remake</option>
+              </select>
+            </label>
+            <label class="field">Match length
+              <input type="text" name="gameplayDuration" class="input" inputmode="numeric" autocomplete="off" placeholder="mm:ss, e.g. 32:15">
+            </label>
+            <label class="field">Character
+              <input type="text" name="character" class="input" maxlength="80" autocomplete="off" placeholder="Champion, agent…">
+            </label>
+            <label class="field">Role
+              <input type="text" name="role" class="input" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">Game mode
+              <input type="text" name="gameMode" class="input" maxlength="80" autocomplete="off" placeholder="e.g. Ranked">
+            </label>
+            <label class="field">Map
+              <input type="text" name="map" class="input" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">Patch
+              <input type="text" name="patch" class="input" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">Session
+              <input type="text" name="sessionId" class="input" maxlength="80" autocomplete="off" placeholder="e.g. Saturday scrims">
+            </label>
+            <label class="field">Game # in session
+              <input type="number" name="sessionGameNumber" class="input" min="1" step="1">
+            </label>
+            <label class="field field-wide">Practice goal
+              <input type="text" name="practiceGoal" class="input" maxlength="200" autocomplete="off" placeholder="What you were working on this game">
+            </label>
+          </div>
+          <datalist id="game-suggestions">
+            <option value="League of Legends">
+            <option value="Valorant">
+            <option value="Rocket League">
+            <option value="Fortnite">
+          </datalist>
+        </form>
+      </details>
+
       <details id="summary-panel" class="summary-panel" hidden>
         <summary class="summary-toggle">Review summary</summary>
         <div class="summary-body">

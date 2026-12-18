@@ -26,6 +26,8 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 - Pick a category (Mechanics, Macro, Vision, Positioning, Decision Making, Objectives, Laning, Teamfight, Communication, Other) and an evaluation (Mistake, Good Play, Neutral), and optionally write a note.
 - **Enter** saves, **Esc** cancels, and playback resumes if it was playing. A note is optional, so a tag can be saved in one keystroke.
 - The editor remembers the last category and evaluation you used.
+- Optional, collapsible match details: title, game, match date, result, match length, character, role, game mode, map, patch, session and game number, and a practice goal. Anything left blank is stored as unknown, never guessed.
+- Mark a review complete. A completed review is kept even with no tags, so a clean game still counts.
 
 **Managing tags**
 - Chronological tag list with click-to-seek, edit, delete with **Undo**, and clear all.
@@ -37,7 +39,7 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 **Saving and sharing**
 - Tags save automatically in your browser (localStorage), per video.
 - Export a review as JSON (to re-import later), Markdown (readable, good for sending to a coach) or CSV (for spreadsheets).
-- Import a JSON review, with a warning if it was made for a different video, and a choice to merge or replace.
+- Import a JSON review (from v1.0 or later), with a warning if it was made for a different video, and a choice to merge or replace. Import brings in tags only, not match details or completion status.
 
 **Summary**
 - Collapsible review summary: totals, most tagged category, tags per category, and mistakes per review interval (early / mid / late, with adjustable boundaries).
@@ -175,6 +177,7 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 - Playback support depends on the browser. MP4 (H.264) and WebM work everywhere; MKV and HEVC depend on the browser and operating system. Unsupported files show an error message.
 - localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved**, and the review can still be exported.
 - Two tabs reviewing the same video at the same time will overwrite each other's saves.
+- Match details are saved and included in JSON exports, but not yet in Markdown or CSV exports.
 - Categories are fixed in code (`CATEGORIES` in `review-core.js`); there is no UI for custom categories yet.
 - Desktop-first: the phone layout works, but keyboard shortcuts are the main way to use the app.
 

@@ -182,6 +182,31 @@
       assertEqual(result.tags.length, 1);
     });
 
+    group("Review model: match details");
+    test("hasMetadata is false for a new review and true once anything is filled", () => {
+      const empty = ReviewModel.createReview(savedVideo, NOW).metadata;
+      assertEqual(ReviewModel.hasMetadata(empty), false);
+      assertEqual(ReviewModel.hasMetadata({ ...empty, sessionGameNumber: 1 }), true);
+      assertEqual(ReviewModel.hasMetadata(null), false);
+    });
+    test("updating one field cleans it and keeps the others", () => {
+      const before = { ...ReviewModel.createReview(savedVideo, NOW).metadata, game: "Valorant" };
+      const after = ReviewModel.cleanMetadata({ ...before, character: "  Jett  " });
+      assertEqual([after.game, after.character], ["Valorant", "Jett"]);
+    });
+    test("clearing a field stores null, not an empty string", () => {
+      const after = ReviewModel.cleanMetadata({ game: "Valorant", map: "   " });
+      assertEqual([after.game, after.map], ["Valorant", null]);
+    });
+    test("cleanMetadata always returns every field", () => {
+      assertEqual(Object.keys(ReviewModel.cleanMetadata({})).sort(), Object.keys(ReviewModel.createReview(savedVideo, NOW).metadata).sort());
+      assertEqual(Object.keys(ReviewModel.cleanMetadata({})).length, 13);
+    });
+    test("long text is cut to the documented limits", () => {
+      const after = ReviewModel.cleanMetadata({ title: "x".repeat(300), practiceGoal: "y".repeat(300) });
+      assertEqual([after.title.length, after.practiceGoal.length], [80, 200]);
+    });
+
     group("Review model: loadAllReviews");
     test("reads sessions and ignores settings, backups and other keys", () => {
       const storage = fakeStorage({

@@ -32,6 +32,7 @@ const {
   groupMarkers,
   getVideoId,
   shouldKeepSession,
+  parseDuration,
   validateReview,
   videoMatches,
   mergeTags,
@@ -117,6 +118,9 @@ const dom = {
   timelineMarkers: document.getElementById("timeline-markers"),
   timelineTooltip: document.getElementById("timeline-tooltip"),
   summaryPanel: document.getElementById("summary-panel"),
+  detailsPanel: document.getElementById("details-panel"),
+  detailsForm: document.getElementById("details-form"),
+  detailsHint: document.getElementById("details-hint"),
   statTotal: document.getElementById("stat-total"),
   statMistakes: document.getElementById("stat-mistakes"),
   statGood: document.getElementById("stat-good"),
@@ -152,6 +156,7 @@ const state = {
     midStartMinutes: 15,  // review intervals for the summary (League defaults)
     lateStartMinutes: 25,
     summaryOpen: false,
+    detailsOpen: false,
     lastCategory: "Other",
     lastEvaluation: "Neutral",
   },
@@ -207,6 +212,7 @@ function loadVideo(file) {
   renderTags();
   renderSaveStatus();
   renderReviewStatus();
+  renderReviewDetails();
   if (state.tags.length > 0) {
     showToast(`Restored ${state.tags.length} saved ${state.tags.length === 1 ? "tag" : "tags"} for this video.`);
   } else if (state.status === "completed") {
@@ -243,6 +249,7 @@ function unloadVideo() {
   renderTags();
   renderSaveStatus();
   renderReviewStatus();
+  renderReviewDetails();
   renderRecentReviews();
 }
 
@@ -275,7 +282,7 @@ function markVideoReady() {
   // Record the video length with a saved review (used by exports), but only
   // when it's missing or different: opening a review shouldn't rewrite it.
   const savedDuration = state.review.video ? state.review.video.duration : null;
-  if (shouldKeepSession(state.tags, state.status) && savedDuration !== state.video.duration) {
+  if (shouldKeepCurrentReview() && savedDuration !== state.video.duration) {
     saveSession({ isChange: false });
   }
   dom.loading.hidden = true;
@@ -566,7 +573,7 @@ function toggleReviewStatus() {
   if (state.status === "completed") {
     showToast(state.tags.length === 0 ? "Marked complete: saved as a review with nothing tagged." : "Review marked complete.");
   } else {
-    showToast(state.tags.length === 0 ? "Reopened. A review with no tags is only kept once it's completed." : "Review reopened.");
+    showToast(shouldKeepCurrentReview() ? "Review reopened." : "Reopened. A review with no tags or match details is only kept once it's completed.");
   }
 }
 
@@ -628,6 +635,10 @@ function checkStorageAvailable() {
   }
 }
 
+function shouldKeepCurrentReview() {
+  return shouldKeepSession(state.tags, state.status, ReviewModel.hasMetadata(state.review.metadata));
+}
+
 /** The loaded review as a schema version 2 record, ready to save or export. */
 function buildCurrentRecord() {
   return ReviewModel.buildRecord(state.review, { video: state.video, tags: state.tags, status: state.status });
@@ -647,7 +658,7 @@ function saveSession({ isChange = true } = {}) {
   }
   const key = SESSION_KEY_PREFIX + state.videoId;
   try {
-    if (!shouldKeepSession(state.tags, state.status)) {
+    if (!shouldKeepCurrentReview()) {
       localStorage.removeItem(key); // opened but never used; don't leave empty sessions around
     } else {
       if (isChange) {
@@ -759,6 +770,7 @@ function loadSettings() {
       state.settings.lateStartMinutes = saved.lateStartMinutes;
     }
     if (typeof saved.summaryOpen === "boolean") state.settings.summaryOpen = saved.summaryOpen;
+    if (typeof saved.detailsOpen === "boolean") state.settings.detailsOpen = saved.detailsOpen;
   } catch (error) {
     // Malformed settings: keep the defaults.
   }
@@ -924,6 +936,86 @@ function renderReviewStatus() {
   button.title = completed
     ? "This review is finished. Click to reopen it."
     : "Mark this review as finished. A finished review is kept even with no tags.";
+}
+
+const DETAIL_FIELDS = ["title", "game", "matchDate", "result", "gameplayDuration", "character", "role", "gameMode", "map", "patch", "sessionId", "sessionGameNumber", "practiceGoal"];
+
+/** Fill the match details form from the review, and summarize it on the closed panel. */
+function renderReviewDetails() {
+  dom.detailsPanel.hidden = state.video === null;
+  const metadata = state.review ? state.review.metadata : {};
+  for (const field of DETAIL_FIELDS) {
+    const input = dom.detailsForm.elements[field];
+    const value = metadata[field] ?? null;
+    input.classList.remove("is-invalid");
+    input.setCustomValidity("");
+    if (value === null) {
+      input.value = "";
+    } else if (field === "gameplayDuration") {
+      input.value = formatTime(value);
+    } else {
+      input.value = String(value);
+    }
+  }
+  const filled = DETAIL_FIELDS.filter((field) => (metadata[field] ?? null) !== null).length;
+  const preview = [metadata.game, metadata.character, metadata.result].filter((value) => value);
+  dom.detailsHint.textContent = filled === 0 ? "none yet" : preview.length > 0 ? preview.join(" · ") : `${filled} filled`;
+}
+
+/**
+ * Read one form field. Returns { ok: true, value } with null for blank, or
+ * { ok: false, message } when the text can't be used as typed.
+ */
+function readDetailField(input) {
+  const field = input.name;
+  const text = input.value.trim();
+  if (field === "gameplayDuration") {
+    const seconds = parseDuration(text);
+    return Number.isNaN(seconds) ? { ok: false, message: "Use minutes:seconds (32:15), hours:minutes:seconds, or whole minutes." } : { ok: true, value: seconds };
+  }
+  if (field === "sessionGameNumber") {
+    if (input.validity.badInput) {
+      return { ok: false, message: "Use a whole number, 1 or more." };
+    }
+    if (text === "") {
+      return { ok: true, value: null };
+    }
+    const number = Number(text);
+    return Number.isInteger(number) && number >= 1 ? { ok: true, value: number } : { ok: false, message: "Use a whole number, 1 or more." };
+  }
+  if (field === "matchDate") {
+    if (input.validity.badInput || (text !== "" && ReviewModel.cleanDate(text) === null)) {
+      return { ok: false, message: "That isn't a real date." };
+    }
+    return { ok: true, value: text === "" ? null : text };
+  }
+  // Text fields and the result: the model trims them and stores blanks as null.
+  return { ok: true, value: input.value };
+}
+
+/** Save one edited match detail. Invalid input is left on screen to fix, not saved. */
+function handleDetailChange(event) {
+  const input = event.target;
+  if (!state.review || !DETAIL_FIELDS.includes(input.name)) {
+    return;
+  }
+  const result = readDetailField(input);
+  if (!result.ok) {
+    input.classList.add("is-invalid");
+    input.setCustomValidity(result.message);
+    input.reportValidity();
+    return;
+  }
+  input.classList.remove("is-invalid");
+  input.setCustomValidity("");
+  const metadata = ReviewModel.cleanMetadata({ ...state.review.metadata, [input.name]: result.value });
+  if (JSON.stringify(metadata) === JSON.stringify(state.review.metadata)) {
+    renderReviewDetails(); // e.g. only spaces were added: show the cleaned value, no save
+    return;
+  }
+  state.review = { ...state.review, metadata };
+  saveSession();
+  renderReviewDetails();
 }
 
 function renderRecentReviews() {
@@ -1568,6 +1660,16 @@ function setupTimeline() {
   new ResizeObserver(() => renderTimeline()).observe(dom.timelineTrack);
 }
 
+function setupReviewDetails() {
+  dom.detailsPanel.addEventListener("toggle", () => {
+    state.settings.detailsOpen = dom.detailsPanel.open;
+    saveSettings();
+  });
+  dom.detailsForm.addEventListener("change", handleDetailChange);
+  // Enter in a field saves it (via change) instead of submitting the page.
+  dom.detailsForm.addEventListener("submit", (event) => event.preventDefault());
+}
+
 function setupSummary() {
   dom.summaryPanel.addEventListener("toggle", () => {
     state.settings.summaryOpen = dom.summaryPanel.open;
@@ -1664,6 +1766,7 @@ function applySettings() {
   dom.midStartInput.value = state.settings.midStartMinutes;
   dom.lateStartInput.value = state.settings.lateStartMinutes;
   dom.summaryPanel.open = state.settings.summaryOpen;
+  dom.detailsPanel.open = state.settings.detailsOpen;
 }
 
 function setupImportExport() {
@@ -1722,6 +1825,7 @@ function init() {
   setupImportExport();
   setupTimeline();
   setupSummary();
+  setupReviewDetails();
   renderVideoInfo();
   renderPlaybackState();
   renderTags();

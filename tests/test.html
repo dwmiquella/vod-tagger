@@ -143,6 +143,34 @@
     test("an empty review that isn't completed is not kept", () => {
       assertEqual([C.shouldKeepSession([], "in_progress"), C.shouldKeepSession([], null)], [false, false]);
     });
+    test("an empty review with match details is kept", () => {
+      assertEqual([C.shouldKeepSession([], "in_progress", true), C.shouldKeepSession([], null, true)], [true, true]);
+      assertEqual(C.shouldKeepSession([], "in_progress", false), false);
+    });
+
+    group("Saving: match length");
+    test("reads minutes:seconds and hours:minutes:seconds", () => {
+      assertEqual(C.parseDuration("32:15"), 32 * 60 + 15);   // 1935
+      assertEqual(C.parseDuration("0:45"), 45);
+      assertEqual(C.parseDuration("75:00"), 4500, "long games without an hours part");
+      assertEqual(C.parseDuration("1:02:03"), 3600 + 2 * 60 + 3); // 3723
+    });
+    test("a plain whole number is minutes", () => {
+      assertEqual(C.parseDuration("32"), 1920);
+      assertEqual(C.parseDuration(" 28 "), 1680, "spaces are ignored");
+    });
+    test("blank is unknown (null), not zero", () => {
+      assertEqual([C.parseDuration(""), C.parseDuration("   "), C.parseDuration(null), C.parseDuration(undefined)], [null, null, null, null]);
+    });
+    test("anything else is NaN, so it can be reported instead of saved", () => {
+      for (const text of ["32:75", "1:75:00", "32.5", "-5", "abc", "32m", "1:2", "::", "12:34:56:78"]) {
+        assert(Number.isNaN(C.parseDuration(text)), `"${text}" should be rejected`);
+      }
+    });
+    test("round-trips with formatTime", () => {
+      assertEqual(C.parseDuration(C.formatTime(1935)), 1935);
+      assertEqual(C.parseDuration(C.formatTime(3723)), 3723);
+    });
 
     /* ---------- Filtering and search ---------- */
 

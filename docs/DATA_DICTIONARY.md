@@ -2,7 +2,7 @@
 
 This describes how VOD Tagger stores reviews. Schema version 2 is being introduced in v1.5. Version 1 records (saved by v1.0) are still read and are upgraded in memory by `analytics/review-model.js`; nothing in storage is rewritten when they are read.
 
-Status: draft until the metadata form exists. The app saves and exports version 2 records and imports both versions, but there is no way to enter metadata or tag details in the app yet, so those fields are still null or absent in practice.
+Status: draft until tag details can be entered. The app saves and exports version 2 records, imports both versions, and has a form for every metadata field. Tag details (`severity`, `cause`, `consequence`) can't be entered in the app yet, so they are absent in practice.
 
 ## Conventions
 
@@ -59,7 +59,7 @@ Status: draft until the metadata form exists. The app saves and exports version 
 | `map` | string or null | |
 | `sessionId` | string or null | Groups games played in one sitting |
 | `sessionGameNumber` | integer ≥ 1 or null | Position of the game in its session |
-| `gameplayDuration` | number ≥ 0 or null | Match length in seconds |
+| `gameplayDuration` | number ≥ 0 or null | Match length in seconds. Entered as `mm:ss`, `h:mm:ss` or whole minutes. Not the same as the video's length. |
 | `patch` | string or null | Game version, e.g. `"14.24"` |
 | `practiceGoal` | string or null | Up to 200 characters |
 
@@ -100,4 +100,4 @@ Files exported by v1.0 (`version: 1`) and by later builds (`schemaVersion: 2`) c
 
 ### Which reviews are stored
 
-A review is kept in storage when it has at least one tag or its status is `"completed"`. A review that was opened but never tagged or completed is not stored. A completed review with no tags stays, so a clean game counts as a review with no mistakes instead of disappearing.
+A review is kept in storage when it has at least one tag, its status is `"completed"`, or at least one metadata field is filled in. A review that was opened but never tagged, completed or described is not stored. A completed review with no tags stays, so a clean game counts as a review with no mistakes instead of disappearing.

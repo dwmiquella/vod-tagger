@@ -222,11 +222,40 @@ const VodCore = (function () {
 
   /**
    * Whether a review is worth keeping in storage. A completed review with no
-   * tags is a real result (a game with nothing to note), so it's kept; only
-   * a review that was opened and never used is thrown away.
+   * tags is a real result (a game with nothing to note), and match details
+   * are the user's own input, so both are kept; only a review that was
+   * opened and never used is thrown away.
    */
-  function shouldKeepSession(tags, status) {
-    return tags.length > 0 || status === "completed";
+  function shouldKeepSession(tags, status, hasDetails = false) {
+    return tags.length > 0 || status === "completed" || hasDetails === true;
+  }
+
+  /**
+   * Read a match length typed by the user, in seconds. Accepts "32:15"
+   * (minutes:seconds), "1:02:03" (hours:minutes:seconds) or a whole number of
+   * minutes ("32"). Returns null for an empty value and NaN when the text
+   * can't be read, so the caller can tell "blank" from "wrong".
+   */
+  function parseDuration(text) {
+    const value = String(text ?? "").trim();
+    if (value === "") {
+      return null;
+    }
+    if (/^\d{1,4}$/.test(value)) {
+      return Number(value) * 60;
+    }
+    const match = /^(?:(\d{1,3}):)?(\d{1,3}):(\d{2})$/.exec(value);
+    if (!match) {
+      return NaN;
+    }
+    const hours = match[1] === undefined ? 0 : Number(match[1]);
+    const minutes = Number(match[2]);
+    const seconds = Number(match[3]);
+    // With hours given, minutes must be 0-59 too ("1:75:00" is a typo, not 2:15:00).
+    if (seconds > 59 || (match[1] !== undefined && minutes > 59)) {
+      return NaN;
+    }
+    return hours * 3600 + minutes * 60 + seconds;
   }
 
   /**
@@ -492,6 +521,7 @@ const VodCore = (function () {
     groupMarkers,
     getVideoId,
     shouldKeepSession,
+    parseDuration,
     sanitizeTag,
     sanitizeTags,
   };
