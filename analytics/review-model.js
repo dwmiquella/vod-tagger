@@ -4,7 +4,7 @@
    analytics. Reviews saved by v1.0 (schema version 1) are upgraded in
    memory only: nothing in localStorage is rewritten here.
 
-   Depends on review-core.js (VodCore.sanitizeTags).
+   Depends on review-core.js (VodCore.sanitizeTags, VodCore.isTimestampText).
    See docs/DATA_DICTIONARY.md for every field.
    ========================================================================== */
 
@@ -40,8 +40,9 @@ const ReviewModel = (function () {
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) ? value : null;
   }
 
+  /** A review's creation or edit time, kept exactly when valid (see VodCore.isTimestampText). */
   function cleanIsoTimestamp(value) {
-    return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null;
+    return VodCore.isTimestampText(value) ? value : null;
   }
 
   function cleanEnum(value, allowed) {

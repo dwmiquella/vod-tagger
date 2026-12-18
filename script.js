@@ -164,7 +164,7 @@ const dom = {
 const state = {
   video: null,            // { name, size, lastModified, duration } of the loaded file
   videoId: null,          // key for this video's saved session (see getVideoId)
-  storageAvailable: true, // false if the browser blocks localStorage
+  storageAvailable: true, // false if the browser blocks localStorage (it can't even be read)
   saveError: null,        // message from the last failed save, if any
   pendingBackup: null,    // unreadable saved text that couldn't be backed up yet; it must not be overwritten
   objectUrl: null,        // temporary blob: URL for the current file (never saved)
@@ -703,13 +703,15 @@ function jumpToAdjacentTag(direction) {
 
 /**
  * Some browsers (or privacy settings) block localStorage entirely, and
- * even reading the property can throw. Test once at startup.
+ * even reading the property can throw. Test once at startup, by reading
+ * only: storage that is full can still be read, so saved reviews must stay
+ * visible. Writes are checked when they happen (see saveSession), so full
+ * storage is reported by the save that fails, and Retry works as soon as
+ * space is freed, without reloading.
  */
 function checkStorageAvailable() {
   try {
-    const testKey = "vod-tagger:test";
-    localStorage.setItem(testKey, "1");
-    localStorage.removeItem(testKey);
+    localStorage.getItem(SETTINGS_KEY);
     return true;
   } catch (error) {
     return false;

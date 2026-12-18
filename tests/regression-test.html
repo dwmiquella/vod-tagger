@@ -297,6 +297,152 @@
       assertEqual([result.added, result.duplicates, result.conflicts], [0, 1, 0]);
     });
 
+    /* ======================================================================
+       R2: timestamps must be real ISO 8601 instants
+       ====================================================================== */
+
+    // Each is rejected: impossible calendar dates and times, offsets that
+    // don't exist, a date or time missing a part, local times with no offset,
+    // other formats Date.parse happens to accept, and values that aren't text.
+    const INVALID_TIMESTAMPS = [
+      "2026-02-31T00:00:00Z", "2025-02-29T12:00:00Z", "1900-02-29T00:00:00Z", "2026-04-31T00:00:00Z",
+      "2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "2026-01-00T00:00:00Z",
+      "2026-01-01T24:00:00Z", "2026-01-01T23:60:00Z", "2026-01-01T23:59:60Z",
+      "2026-01-01T00:00:00+24:00", "2026-01-01T00:00:00+05:60", "2026-01-01T00:00:00+0530", "2026-01-01T00:00:00 Z",
+      "2026-01-01", "2026-01-01T00:00Z", "2026-01-01T00:00:00", "2026-01-01 00:00:00Z", "2026-1-1T00:00:00Z",
+      "2026-01-01T00:00:00.Z", " 2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z ",
+      "Thu, 01 Jan 2026 00:00:00 GMT", "January 1, 2026", "0", "1765700000000", "", "   ",
+      null, undefined, 0, 1765700000000, true, {}, [], ["2026-01-01T00:00:00Z"],
+    ];
+    // Each is kept exactly as written: leap days, UTC, explicit offsets
+    // (including -00:00) and any number of fractional digits.
+    const VALID_TIMESTAMPS = [
+      "2024-02-29T12:00:00Z", "2000-02-29T00:00:00.000Z", "2026-12-18T07:17:05.513Z", "2026-12-18T07:17:05Z",
+      "2026-03-01T01:00:00+03:00", "2026-03-01T00:00:00-05:30", "2026-03-01T00:00:00-00:00", "2026-03-01T00:00:00+14:00",
+      "2026-12-18T07:17:05.1Z", "2026-12-18T07:17:05.123456Z", "2026-12-31T23:59:59.999+01:00",
+    ];
+    const show = (value) => (value === undefined ? "undefined" : JSON.stringify(value));
+
+    /** A raw tag with the given times; undefined leaves the field out. */
+    function rawTag(id, createdAt, updatedAt) {
+      const tag = { id, timestamp: 1, category: "Vision", evaluation: "Mistake", note: "" };
+      if (createdAt !== undefined) tag.createdAt = createdAt;
+      if (updatedAt !== undefined) tag.updatedAt = updatedAt;
+      return tag;
+    }
+
+    /** The same tags as a v1.0 file and as a schema version 2 file. */
+    function bothVersions(tags, extra = {}) {
+      return [
+        ["v1", { version: 1, tags, updatedAt: extra.updatedAt }],
+        ["v2", { schemaVersion: 2, id: "r2", tags, ...extra }],
+      ];
+    }
+
+    group("R2: invalid tag times are unknown, never kept or replaced");
+    test("the reported file: createdAt becomes null and updatedAt is left out", () => {
+      const result = C.validateReview(JSON.parse('{"version":1,"tags":[{"timestamp":0,"createdAt":"2026-02-31T00:00:00Z","updatedAt":"0"}]}'));
+      assert(result.ok, result.error);
+      assertEqual(result.tags.length, 1, "the tag itself is kept");
+      assertEqual(result.tags[0].createdAt, null, "createdAt");
+      assert(!("updatedAt" in result.tags[0]), `updatedAt should be left out, got ${show(result.tags[0].updatedAt)}`);
+    });
+    for (const bad of INVALID_TIMESTAMPS) {
+      test(`invalid ${show(bad)}: null createdAt and no updatedAt, through v1 and v2 import and loading`, () => {
+        for (const [label, file] of bothVersions([rawTag("t", bad, bad)])) {
+          const imported = C.validateReview(file);
+          assert(imported.ok, `${label}: ${imported.error}`);
+          const loaded = ReviewModel.normalizeReview(file, "fallback");
+          assert(loaded.ok, `${label}: ${loaded.error}`);
+          for (const [path, tag] of [["import", imported.tags[0]], ["load", loaded.review.tags[0]]]) {
+            assertEqual(tag.createdAt, null, `${label} ${path} createdAt`);
+            assert(!("updatedAt" in tag), `${label} ${path}: updatedAt should be left out, got ${show(tag.updatedAt)}`);
+          }
+        }
+      });
+    }
+    test("valid times are kept exactly as written, through v1 and v2 import and loading", () => {
+      for (const good of VALID_TIMESTAMPS) {
+        for (const [label, file] of bothVersions([rawTag("t", good, good)])) {
+          for (const [path, tag] of [["import", C.validateReview(file).tags[0]], ["load", ReviewModel.normalizeReview(file, "fallback").review.tags[0]]]) {
+            assertEqual([tag.createdAt, tag.updatedAt], [good, good], `${label} ${path} ${good}`);
+          }
+        }
+      }
+    });
+
+    group("R2: invalid review times are unknown, never kept or replaced");
+    for (const bad of INVALID_TIMESTAMPS) {
+      test(`invalid ${show(bad)}: review createdAt and updatedAt are null for v1 and v2`, () => {
+        for (const [label, file] of bothVersions([], { createdAt: bad, updatedAt: bad })) {
+          const loaded = ReviewModel.normalizeReview(file, "fallback");
+          assert(loaded.ok, `${label}: ${loaded.error}`);
+          assertEqual([loaded.review.createdAt, loaded.review.updatedAt], [null, null], label);
+        }
+      });
+    }
+    test("valid review times are kept exactly as written (v1 has no createdAt)", () => {
+      for (const good of VALID_TIMESTAMPS) {
+        const v2 = ReviewModel.normalizeReview({ schemaVersion: 2, id: "r", tags: [], createdAt: good, updatedAt: good }).review;
+        assertEqual([v2.createdAt, v2.updatedAt], [good, good], `v2 ${good}`);
+        const v1 = ReviewModel.normalizeReview({ version: 1, tags: [], updatedAt: good }, "key").review;
+        assertEqual([v1.createdAt, v1.updatedAt], [null, good], `v1 ${good}`);
+      }
+    });
+
+    group("R2: unknown times stay unknown through saving, reloading and exports");
+    const R2_STORED = {
+      schemaVersion: 2, id: "r2-review", createdAt: "2026-02-31T00:00:00Z", updatedAt: "2025-02-29T12:00:00Z", status: "completed",
+      video: { name: "x.mp4", size: 1, lastModified: 1, duration: 10 },
+      tags: [rawTag("bad", "2026-02-31T00:00:00Z", "0"), { ...rawTag("good", "2024-02-29T12:00:00.5+05:30", "2024-02-29T13:00:00Z"), timestamp: 2 }],
+    };
+    const r2Loaded = () => ReviewModel.normalizeReview(JSON.parse(JSON.stringify(R2_STORED))).review;
+    function assertR2Tags(tags, label) {
+      const byId = Object.fromEntries(tags.map((t) => [t.id, t]));
+      assertEqual(byId.bad.createdAt, null, `${label}: bad createdAt`);
+      assert(!("updatedAt" in byId.bad), `${label}: bad updatedAt should be left out, got ${show(byId.bad.updatedAt)}`);
+      assertEqual([byId.good.createdAt, byId.good.updatedAt], ["2024-02-29T12:00:00.5+05:30", "2024-02-29T13:00:00Z"], `${label}: good times`);
+    }
+    test("save then reload (twice) keeps them unknown and doesn't fill in the current time", () => {
+      const review = r2Loaded();
+      const reloaded = saveAndReload(saveAndReload(review, review.tags), review.tags);
+      assertEqual([reloaded.createdAt, reloaded.updatedAt], [null, null], "review times");
+      assertR2Tags(reloaded.tags, "reloaded");
+    });
+    test("single-review JSON, CSV and re-import", () => {
+      const review = r2Loaded();
+      const exported = JSON.parse(JSON.stringify({ ...ReviewModel.buildRecord(review, review), exportedAt: "2026-12-18T09:00:00.000Z" }));
+      assertEqual([exported.createdAt, exported.updatedAt], [null, null], "JSON review times");
+      assertR2Tags(exported.tags, "JSON");
+      assertR2Tags(C.validateReview(exported).tags, "re-imported");
+      const rows = readCsv(C.toCsv(review));
+      assertEqual(rows.map((r) => r.created_at), ["", "2024-02-29T12:00:00.5+05:30"], "CSV created_at");
+    });
+    test("dataset JSON, reviews.csv and tags.csv", () => {
+      const review = r2Loaded();
+      const dataset = JSON.parse(JSON.stringify(DatasetExport.buildDataset([review], "2026-12-18T09:00:00.000Z")));
+      assertEqual([dataset.reviews[0].createdAt, dataset.reviews[0].updatedAt], [null, null], "dataset review times");
+      assertR2Tags(dataset.reviews[0].tags, "dataset");
+      const reviewRow = readCsv(DatasetExport.toReviewsCsv([review]))[0];
+      assertEqual([reviewRow.created_at, reviewRow.updated_at], ["", ""], "reviews.csv");
+      assertEqual(readCsv(DatasetExport.toTagsCsv([review])).map((r) => r.created_at), ["", "2024-02-29T12:00:00.5+05:30"], "tags.csv");
+    });
+    test("reading every saved review from storage", () => {
+      const storage = {
+        entries: { "vod-tagger:session:x.mp4|1|1": JSON.stringify(R2_STORED), "vod-tagger:session:v1.mp4|2|2": JSON.stringify({ version: 1, tags: [rawTag("v1bad", "2026-04-31T10:00:00Z", "2026-01-01")], updatedAt: "2026-13-01T00:00:00Z" }) },
+        get length() { return Object.keys(this.entries).length; },
+        key(i) { return Object.keys(this.entries)[i]; },
+        getItem(key) { return this.entries[key] ?? null; },
+      };
+      const { reviews, problems } = ReviewModel.loadAllReviews(storage);
+      assertEqual([reviews.length, problems.length], [2, 0]);
+      const byId = Object.fromEntries(reviews.map((r) => [r.id, r]));
+      assertEqual([byId["r2-review"].createdAt, byId["r2-review"].updatedAt], [null, null], "v2 review");
+      assertR2Tags(byId["r2-review"].tags, "v2 tags");
+      const v1 = byId["v1.mp4|2|2"];
+      assertEqual([v1.updatedAt, v1.tags[0].createdAt, "updatedAt" in v1.tags[0]], [null, null, false], "v1 review and tag");
+    });
+
     renderResults();
   </script>
 </body>

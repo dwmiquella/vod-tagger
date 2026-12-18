@@ -265,8 +265,39 @@ const VodCore = (function () {
     return hours * 3600 + minutes * 60 + seconds;
   }
 
+  // A full ISO 8601 date and time with seconds and a UTC offset (the RFC 3339
+  // form), e.g. "2026-12-18T07:17:05.513Z" or "2026-03-01T01:00:00+03:00".
+  const TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+  function daysInMonth(year, month) {
+    if (month === 2) {
+      const isLeapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+      return isLeapYear ? 29 : 28;
+    }
+    return [4, 6, 9, 11].includes(month) ? 30 : 31;
+  }
+
+  /**
+   * True only for a real moment written as above. Date.parse alone isn't
+   * enough: it rolls impossible dates over (February 31 becomes March 3) and
+   * accepts other formats and bare numbers ("0"). A date without a time, or
+   * a time without an offset, isn't a definite moment either. Valid text is
+   * kept exactly as written; this only decides whether it is kept at all.
+   */
   function isTimestampText(value) {
-    return typeof value === "string" && !Number.isNaN(Date.parse(value));
+    const match = typeof value === "string" ? TIMESTAMP_PATTERN.exec(value) : null;
+    if (!match) {
+      return false;
+    }
+    const [year, month, day, hours, minutes, seconds] = match.slice(1, 7).map(Number);
+    const offsetHours = match[7] === undefined ? 0 : Number(match[7]);
+    const offsetMinutes = match[8] === undefined ? 0 : Number(match[8]);
+    return (
+      month >= 1 && month <= 12 &&
+      day >= 1 && day <= daysInMonth(year, month) &&
+      hours <= 23 && minutes <= 59 && seconds <= 59 &&
+      offsetHours <= 23 && offsetMinutes <= 59
+    );
   }
 
   /**
@@ -586,6 +617,7 @@ const VodCore = (function () {
     getVideoId,
     shouldKeepSession,
     parseDuration,
+    isTimestampText,
     sanitizeTag,
     withTagDetails,
     sanitizeTags,

@@ -186,7 +186,7 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 - After a refresh, the video file has to be selected again (browsers don't allow pages to reopen local files on their own).
 - The video identifier can collide or change, as described above.
 - Playback support depends on the browser. MP4 (H.264) and WebM work everywhere; MKV and HEVC depend on the browser and operating system. Unsupported files show an error message.
-- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working and shows **Not saved** with a **Retry save** button, and the review can still be exported as JSON (even one with no tags).
+- localStorage is limited (usually about 5 MB per site). That is thousands of tags, but if it fills up, the app keeps working: saved reviews can still be opened, listed and exported, a change that can't be saved shows **Not saved** with a **Retry save** button that works as soon as space is freed (no reload needed), and the review can still be exported as JSON (even one with no tags).
 - Two tabs reviewing the same video at the same time will overwrite each other's saves.
 - Match details and tag details are saved and included in JSON exports and the multi-review exports, but not yet in the single-review Markdown or CSV exports.
 - A multi-review dataset file can't be imported yet; import works one review file at a time.
@@ -202,7 +202,7 @@ Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` 
 
 `tests/analytics-test.html` works the same way for the analytics files: reading v1.0 and v1.5 reviews, the aggregation functions, review history filters and the multi-review exports.
 
-`tests/regression-test.html` holds regression tests for bugs found in the v1.5.0 review (tag edit times, unknown tag values, import duplicates). `tests/app-regression-test.html` runs the app itself in a frame, with an in-memory storage and a short clip it records on the spot, to test opening v1.0 reviews without rewriting them and what happens when saving fails. It needs `http://` (browsers don't allow it from `file://`) and takes about half a minute.
+`tests/regression-test.html` holds regression tests for bugs found in the v1.5.0 review (tag edit times, unknown tag values, import duplicates, invalid timestamps). `tests/app-regression-test.html` runs the app itself in a frame, with an in-memory storage and a short clip it records on the spot, to test opening v1.0 reviews without rewriting them, what happens when saving fails, and invalid timestamps. Its storage-full tests fill the site's real browser storage before the app starts, using test keys only, and remove them afterwards; reviews saved in that browser are never read or changed. It needs `http://` (browsers don't allow it from `file://`) and takes about a minute.
 
 Covered: time formatting (including the cases from the spec, such as `59.9 → 00:59` and `3661 → 1:01:01`), tag creation and sorting, duplicate timestamps, previous/next tag navigation, video identifiers, filtering and search, timeline marker positions and grouping, import validation, merging and duplicate detection, summary counts, and Markdown/CSV output including escaping.
 

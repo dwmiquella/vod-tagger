@@ -33,6 +33,8 @@ Adds match details, tag details, a review history and exports across many review
 - A tag's category, evaluation or creation time that is missing or invalid in an imported file stays unknown, shown as "not recorded", instead of becoming "Other", "Neutral" or the time of the import.
 - Importing tags that differ only in severity, cause or consequence keeps all of them instead of dropping all but one. A tag with the same id but different content is reported, and the review's own version is kept.
 - When the browser can't save (for example, storage is full), messages no longer say the review was saved, a **Retry save** button appears, and the review can be exported as JSON even with no tags. If damaged saved data can't be backed up, the message says so and the damaged entry isn't overwritten.
+- When browser storage is already full as the app starts, saved reviews are still shown, opened and exported instead of the app reporting storage as blocked, and **Retry save** works once space is freed, without reloading.
+- Creation and edit times must be real ISO 8601 date-times with a UTC offset. Impossible dates (such as February 31), dates without a time and other formats are treated as unknown instead of being kept.
 - The start screen scrolls instead of cutting off its top when the content is taller than the video area.
 - Header buttons no longer overflow on tablet widths.
 

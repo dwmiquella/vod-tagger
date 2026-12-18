@@ -11,6 +11,7 @@ Status: current for v1.5.0. The app saves and exports version 2 records, imports
 - `null` means "unknown" or "not recorded". It is never used to mean zero. A count of zero is `0`.
 - Text fields are trimmed. An empty string is stored as `null`.
 - Unknown or invalid values are replaced with `null` when read, never guessed.
+- An "ISO 8601 timestamp" is a full date and time with seconds and a UTC offset: `2026-12-18T07:17:05.513Z` or `2026-03-01T01:00:00+03:00` (the RFC 3339 form; fractional seconds are optional). A valid one is kept exactly as written. Anything else is invalid and treated as unknown, never replaced with the current time: impossible dates and times (`2026-02-31`, February 29 outside leap years, hour 24, minute or second 60, an offset past `23:59`), a date without a time, a time without an offset, other date formats, numbers and numeric text such as `"0"`.
 
 ## Storage
 
@@ -33,8 +34,8 @@ Status: current for v1.5.0. The app saves and exports version 2 records, imports
 | `status` | `"in_progress"`, `"completed"` or null | null when completion was never recorded (every review saved by v1.0). |
 | `reviewedSeconds` | number or null | Seconds of gameplay actually reviewed. null when not tracked. This is not the same as the video's length. |
 | `tags` | array | Tags (below). An empty array is valid: a completed review with no tags is a real observation. |
-| `createdAt` | ISO 8601 timestamp or null | When the review was created. |
-| `updatedAt` | ISO 8601 timestamp or null | Last change to the review. |
+| `createdAt` | ISO 8601 timestamp or null | When the review was created. null when missing or invalid. |
+| `updatedAt` | ISO 8601 timestamp or null | Last change to the review. null when missing or invalid. |
 
 ### video
 

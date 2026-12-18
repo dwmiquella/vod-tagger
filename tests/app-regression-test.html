@@ -20,7 +20,7 @@
 </head>
 <body>
   <h1>VOD Tagger app regression tests</h1>
-  <p>Release blockers from the v1.5.0 review, tested in the real app (<code>index.html</code>). Each test opens the app in its own frame and swaps in an in-memory storage once the app has started (startup only reads settings and the saved-review list), so the tests never change reviews saved in this browser. Each test loads a short clip recorded on the spot. Takes about half a minute. Needs <code>http://</code>: browsers don't let a page look inside a frame opened from <code>file://</code>.</p>
+  <p>Release blockers from the v1.5.0 review, tested in the real app (<code>index.html</code>). Each test opens the app in its own frame and swaps in an in-memory storage once the app has started, so the tests never change reviews saved in this browser. The R1 tests replace storage before the app starts instead: they give it this browser's real localStorage, limited to keys under a test prefix, and fill the site's real storage quota with test keys, which are removed afterwards. Reviews saved in this browser are never read, changed or cleared, but other tabs on this site can't save for the few seconds storage is full. Each test loads a short clip recorded on the spot. Takes about a minute. Needs <code>http://</code>: browsers don't let a page look inside a frame opened from <code>file://</code>.</p>
   <p id="summary">Running…</p>
   <div id="results"></div>
 
@@ -81,6 +81,96 @@
       sessionWrites() { return this.log.filter(([, key]) => key.startsWith(SESSION_PREFIX)); }
     }
 
+    /* ---------- This browser's real storage, limited to test keys ---------- */
+
+    // Every key the R1 tests write starts with this, so they can't touch
+    // anything else saved for this site, and cleanup removes only these.
+    const REAL_TEST_PREFIX = "vod-tagger-test:";
+
+    /**
+     * The real localStorage as the app sees it, but only keys under one test
+     * prefix (with the prefix hidden). Reads, writes and quota errors are the
+     * browser's own.
+     */
+    class RealStorageView {
+      constructor() {
+        this.prefix = `${REAL_TEST_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}:`;
+        this.log = [];
+      }
+      ownKeys() {
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key !== null && key.startsWith(this.prefix)) keys.push(key.slice(this.prefix.length));
+        }
+        return keys;
+      }
+      get length() { return this.ownKeys().length; }
+      key(i) { return this.ownKeys()[i] ?? null; }
+      getItem(key) { return localStorage.getItem(this.prefix + key); }
+      setItem(key, value) {
+        this.log.push(["set", key]);
+        localStorage.setItem(this.prefix + key, String(value));
+      }
+      removeItem(key) {
+        this.log.push(["remove", key]);
+        localStorage.removeItem(this.prefix + key);
+      }
+      clear() { this.removeAll(); }
+      removeAll() {
+        for (const key of this.ownKeys()) localStorage.removeItem(this.prefix + key);
+      }
+      sessionWrites() { return this.log.filter(([, key]) => key.startsWith(SESSION_PREFIX)); }
+    }
+
+    /** Remove test keys left behind by an interrupted run. Nothing else is touched. */
+    function removeLeftoverTestKeys() {
+      const leftovers = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key !== null && key.startsWith(REAL_TEST_PREFIX)) leftovers.push(key);
+      }
+      for (const key of leftovers) localStorage.removeItem(key);
+    }
+
+    /**
+     * Fill whatever room this site has left in real localStorage with
+     * unrelated test keys (filler-0, filler-1, ...), each written once, so
+     * filling stays quick even where the quota is large. Chunks are halved
+     * after each quota error, down to one character. Then prove storage is
+     * full: a new one-character write must throw QuotaExceededError.
+     */
+    const FILLER_PREFIX = "filler-";
+    function fillRealStorage(view) {
+      let step = 1 << 21;
+      const chunk = "x".repeat(step);
+      let count = 0;
+      while (step >= 1) {
+        try {
+          localStorage.setItem(`${view.prefix}${FILLER_PREFIX}${count}`, chunk.slice(0, step));
+          count += 1;
+        } catch (error) {
+          if (error.name !== "QuotaExceededError") throw error;
+          step = Math.floor(step / 2);
+        }
+      }
+      let probeError = null;
+      try {
+        localStorage.setItem(`${view.prefix}probe`, "1");
+        localStorage.removeItem(`${view.prefix}probe`);
+      } catch (error) {
+        probeError = error;
+      }
+      assert(probeError && probeError.name === "QuotaExceededError", `storage should be full, but a tiny write ${probeError ? `threw ${probeError.name}` : "succeeded"}`);
+    }
+
+    /** Free the space again by removing only the filler keys. */
+    function removeFiller(view) {
+      for (const key of view.ownKeys()) {
+        if (key.startsWith(FILLER_PREFIX)) localStorage.removeItem(view.prefix + key);
+      }
+    }
+
     const SESSION_PREFIX = "vod-tagger:session:";
     const isSessionKey = (key) => key.startsWith(SESSION_PREFIX) && !key.endsWith(":backup");
     const isBackupKey = (key) => key.startsWith(SESSION_PREFIX) && key.endsWith(":backup");
@@ -125,6 +215,39 @@
       // On a cold cache the first load event can belong to the frame's initial blank page.
       await waitFor(() => typeof win.loadVideo === "function" && win.document.readyState === "complete", "the app to load");
       Object.defineProperty(win, "localStorage", { value: storage, configurable: true });
+      return wrapApp(frame, win);
+    }
+
+    /**
+     * Open index.html in a new frame with storage replaced *before* the app
+     * starts: `install(win)` runs ahead of every app script. The page is
+     * loaded as srcdoc with a <base> pointing at the app folder, so its own
+     * scripts and styles load exactly as they do from index.html.
+     */
+    let indexHtml = null;
+    async function openAppAtStartup(install) {
+      if (indexHtml === null) {
+        indexHtml = await (await fetch("../index.html", { cache: "no-store" })).text();
+      }
+      window.__installStorage = install;
+      const preamble = `<base href="${new URL("../", location.href).href}"><script>parent.__installStorage(window);<\/script>`;
+      const frame = document.createElement("iframe");
+      frame.className = "app";
+      frame.srcdoc = indexHtml.replace(/<head>/i, `<head>${preamble}`);
+      document.body.append(frame);
+      const win = frame.contentWindow;
+      // Starting right after the storage was filled can be slow where the quota is large.
+      await waitFor(() => typeof win.loadVideo === "function" && win.document.readyState === "complete", "the app to start", 30000);
+      return wrapApp(frame, win);
+    }
+
+    async function loadClip(app) {
+      app.win.loadVideo(clipFile);
+      await waitFor(() => app.state().isVideoReady, "the video to be ready");
+      await sleep(200);
+    }
+
+    function wrapApp(frame, win) {
       // Capture downloads instead of saving files.
       win.__downloads = [];
       win.eval("downloadFile = (content, name) => window.__downloads.push({ content, name });");
@@ -454,6 +577,243 @@
       }
     });
 
+    /* ======================================================================
+       R1: storage already full when the app starts
+       ====================================================================== */
+
+    const OTHER_KEY = `${SESSION_PREFIX}other-game.webm|5000|1765600000000`;
+    const SETTINGS_KEY = "vod-tagger:settings";
+    const clipVideo = () => ({ name: clipFile.name, size: clipFile.size, lastModified: clipFile.lastModified, duration: clipDuration });
+    const completedEmptyRecord = () => ({
+      schemaVersion: 2, id: "rev-completed-empty", video: clipVideo(), metadata: {}, status: "completed", reviewedSeconds: null,
+      tags: [], createdAt: "2026-12-18T06:00:00.000Z", updatedAt: "2026-12-18T06:05:00.000Z",
+    });
+    const taggedOtherRecord = () => ({
+      schemaVersion: 2, id: "rev-tagged-other", video: { name: "other-game.webm", size: 5000, lastModified: 1765600000000, duration: 60 },
+      metadata: {}, status: "in_progress", reviewedSeconds: null, createdAt: "2026-12-18T06:59:00.000Z", updatedAt: "2026-12-18T07:00:00.000Z",
+      tags: [{ id: "t1", timestamp: 12.5, category: "Vision", evaluation: "Mistake", note: "control tag", createdAt: "2026-12-18T07:00:00.000Z" }],
+    });
+    const REVIEW_IDS = ["rev-completed-empty", "rev-tagged-other"];
+
+    /** Give the app `view` as its localStorage, before any app script runs. */
+    const installView = (view) => (win) => Object.defineProperty(win, "localStorage", { value: view, configurable: true });
+
+    /**
+     * Seed two reviews and settings into real storage (test keys only),
+     * optionally fill the site's real quota, then run fn. Every test key,
+     * the filler included, is removed afterwards whatever happens.
+     */
+    async function withRealStorage({ full }, fn) {
+      const view = new RealStorageView();
+      try {
+        const seeded = { [videoKey]: JSON.stringify(completedEmptyRecord()), [OTHER_KEY]: JSON.stringify(taggedOtherRecord()) };
+        for (const [key, value] of Object.entries(seeded)) view.setItem(key, value);
+        view.setItem(SETTINGS_KEY, JSON.stringify({ speed: 1.5, leadIn: 3 }));
+        if (full) fillRealStorage(view);
+        for (const [key, value] of Object.entries(seeded)) assertEqual(view.getItem(key), value, `${key} readable before startup`);
+        view.log = [];
+        await fn(view, seeded);
+      } finally {
+        view.removeAll();
+      }
+    }
+
+    function assertUnchanged(view, seeded, label) {
+      for (const [key, value] of Object.entries(seeded)) assertEqual(view.getItem(key), value, `${label}: ${key}`);
+    }
+
+    group("R1: storage full before the app starts (real quota)");
+    asyncTest("saved reviews, settings and the completed zero-tag review are all read, history exports work, and opening writes nothing", async () => {
+      await withRealStorage({ full: true }, async (view, seeded) => {
+        const app = await openAppAtStartup(installView(view));
+        try {
+          assert(app.$("banner").hidden || !/blocking/i.test(app.text("banner-text")), `storage isn't blocked, it's full: ${app.text("banner-text")}`);
+          assertEqual([app.state().settings.speed, app.state().settings.leadIn], [1.5, 3], "settings read");
+          assertEqual(app.$("recent-reviews").hidden, false, "saved reviews shown on the start screen");
+          assertEqual(app.$("recent-list").children.length, 2, "both saved reviews listed");
+          app.win.openHistory();
+          assertEqual(app.state().history.reviews.map((r) => r.id).sort(), REVIEW_IDS, "history");
+          for (const kind of ["json", "reviews", "tags"]) app.win.exportDataset(kind);
+          app.$("history-dialog").close();
+          assertEqual(app.win.__downloads.length, 3, "history exports made");
+          const [dataset, reviewsCsv, tagsCsv] = app.win.__downloads.map((d) => d.content);
+          assertEqual(JSON.parse(dataset).reviews.map((r) => r.id).sort(), REVIEW_IDS, "dataset JSON");
+          assert(REVIEW_IDS.every((id) => reviewsCsv.includes(id)), "reviews.csv has both reviews");
+          assert(tagsCsv.includes("control tag"), "tags.csv has the tag");
+          await loadClip(app);
+          assertEqual([app.state().status, app.state().tags.length], ["completed", 0], "the completed zero-tag review restores");
+          assertEqual(app.text("save-status"), "Saved in browser", "header");
+          assertUnchanged(view, seeded, "stored text");
+          assertEqual(view.sessionWrites(), [], "session writes");
+        } finally {
+          app.close();
+        }
+      });
+    });
+    asyncTest("a change that needs more room: says storage is full, kept in memory and exportable; Retry after freeing space saves without a reload", async () => {
+      await withRealStorage({ full: true }, async (view, seeded) => {
+        let app = await openAppAtStartup(installView(view));
+        try {
+          await loadClip(app);
+          app.win.addTag(app.core().createTag({ timestamp: 0.25, category: "Vision", evaluation: "Mistake", note: "added while full" }));
+          assertEqual(view.getItem(videoKey), seeded[videoKey], "the write really failed: stored review unchanged");
+          assertEqual(app.text("save-status"), "Not saved", "header");
+          assert(/storage is full/i.test(app.$("save-status").title), `header says why: ${app.$("save-status").title}`);
+          assertEqual(app.$("save-retry").hidden, false, "Retry offered");
+          assertEqual([app.state().status, app.state().tags.map((t) => t.note)], ["completed", ["added while full"]], "kept in memory");
+          assertEqual(app.$("export-btn").disabled, false, "export available");
+          app.win.exportReview("json");
+          const copy = JSON.parse(app.win.__downloads.pop().content);
+          assertEqual([copy.status, copy.tags.map((t) => t.note)], ["completed", ["added while full"]], "JSON recovery copy");
+          // Retrying while storage is still full fails, and says why.
+          app.$("save-retry").click();
+          assertEqual(view.getItem(videoKey), seeded[videoKey], "still unchanged");
+          assert(/still not saved/i.test(app.text("toast-text")) && /storage is full/i.test(app.text("toast-text")), `toast: ${app.text("toast-text")}`);
+          // Free space by removing only the filler, then retry on the same page.
+          removeFiller(view);
+          app.$("save-retry").click();
+          const saved = JSON.parse(view.getItem(videoKey));
+          assertEqual([saved.status, saved.tags.map((t) => t.note)], ["completed", ["added while full"]], "saved on retry");
+          assertEqual(app.text("save-status"), "Saved in browser", "header after retry");
+          assert(app.$("save-retry").hidden, "Retry hidden again");
+          assertEqual(view.getItem(OTHER_KEY), seeded[OTHER_KEY], "the other review is untouched");
+        } finally {
+          app.close();
+        }
+        app = await openAppAtStartup(installView(view));
+        try {
+          await loadClip(app);
+          assertEqual([app.state().status, app.state().tags.map((t) => t.note)], ["completed", ["added while full"]], "after reload");
+          app.win.openHistory();
+          assertEqual(app.state().history.reviews.map((r) => r.id).sort(), REVIEW_IDS, "history after reload");
+          app.$("history-dialog").close();
+          assertEqual(view.getItem(OTHER_KEY), seeded[OTHER_KEY], "the other review is still untouched");
+        } finally {
+          app.close();
+        }
+      });
+    });
+    asyncTest("control: storage that is really blocked is reported as blocked, and work stays in memory", async () => {
+      const blocked = (win) => Object.defineProperty(win, "localStorage", {
+        get() { throw new DOMException("The operation is insecure.", "SecurityError"); },
+        configurable: true,
+      });
+      const app = await openAppAtStartup(blocked);
+      try {
+        assert(!app.$("banner").hidden && /blocking local storage/i.test(app.text("banner-text")), `banner: ${app.text("banner-text")}`);
+        app.win.openHistory();
+        assert(/blocking local storage/i.test(app.text("history-empty")), `history: ${app.text("history-empty")}`);
+        app.$("history-dialog").close();
+        await loadClip(app);
+        assertEqual(app.text("save-status"), "Not saving", "header");
+        assert(app.$("save-retry").hidden, "no Retry: it can't help");
+        app.win.addTag(app.core().createTag({ timestamp: 0.25, category: "Vision", evaluation: "Mistake", note: "in memory" }));
+        assertEqual(app.state().tags.length, 1, "kept in memory");
+        app.win.exportReview("json");
+        assertEqual(JSON.parse(app.win.__downloads.pop().content).tags.length, 1, "exported");
+      } finally {
+        app.close();
+      }
+    });
+    asyncTest("control: normal startup with room to spare", async () => {
+      await withRealStorage({ full: false }, async (view) => {
+        const app = await openAppAtStartup(installView(view));
+        try {
+          assert(app.$("banner").hidden, `no banner: ${app.text("banner-text")}`);
+          app.win.openHistory();
+          assertEqual(app.state().history.reviews.map((r) => r.id).sort(), REVIEW_IDS, "history");
+          app.$("history-dialog").close();
+          await loadClip(app);
+          assertEqual(app.state().status, "completed", "restored");
+          assertEqual(view.sessionWrites(), [], "opening writes nothing");
+          app.win.addTag(app.core().createTag({ timestamp: 0.25, category: "Vision", evaluation: "Mistake", note: "saved" }));
+          assertEqual(JSON.parse(view.getItem(videoKey)).tags.map((t) => t.note), ["saved"], "saved");
+          assertEqual(app.text("save-status"), "Saved in browser", "header");
+        } finally {
+          app.close();
+        }
+      });
+    });
+
+    /* ======================================================================
+       R2: invalid timestamps in the app
+       ====================================================================== */
+
+    group("R2: invalid timestamps in the app");
+    const R2_TAGS = () => [
+      { id: "bad", timestamp: 0, category: "Vision", evaluation: "Mistake", note: "bad times", createdAt: "2026-02-31T00:00:00Z", updatedAt: "0" },
+      { id: "good", timestamp: 0.5, category: "Vision", evaluation: "Mistake", note: "good times", createdAt: "2024-02-29T12:00:00.5+05:30", updatedAt: "2024-02-29T13:00:00Z" },
+    ];
+    function assertR2Tags(tags, label) {
+      const byId = Object.fromEntries(tags.map((t) => [t.id, t]));
+      assertEqual(byId.bad.createdAt, null, `${label}: invalid createdAt`);
+      assert(!("updatedAt" in byId.bad), `${label}: invalid updatedAt should be left out, got ${JSON.stringify(byId.bad.updatedAt)}`);
+      assertEqual([byId.good.createdAt, byId.good.updatedAt], ["2024-02-29T12:00:00.5+05:30", "2024-02-29T13:00:00Z"], `${label}: valid times kept exactly`);
+    }
+    function csvRows(text) {
+      const [header, ...rows] = text.replace(/^\ufeff/, "").trim().split("\r\n");
+      const names = header.split(",");
+      return rows.map((row) => Object.fromEntries(row.split(",").map((cell, i) => [names[i], cell])));
+    }
+    const r2Records = [
+      ["v2 record", () => ({ schemaVersion: 2, id: "rev-r2", video: clipVideo(), metadata: {}, status: "in_progress", reviewedSeconds: null, tags: R2_TAGS(), createdAt: "2026-02-31T00:00:00Z", updatedAt: "2025-02-29T12:00:00Z" })],
+      ["v1 record", () => ({ version: 1, video: clipVideo(), tags: R2_TAGS(), updatedAt: "2026-13-01T00:00:00Z" })],
+    ];
+    for (const [label, make] of r2Records) {
+      asyncTest(`${label}: invalid times open, export, save and reload as unknown; valid ones stay exact`, async () => {
+        const storage = new FakeStorage({ [videoKey]: JSON.stringify(make()) });
+        let app = await openWithClip(storage);
+        try {
+          assertR2Tags(app.state().tags, "opened");
+          assertEqual([app.state().review.createdAt, app.state().review.updatedAt], [null, null], "review times");
+          assertEqual(storage.sessionWrites(), [], "opening writes nothing");
+          app.win.exportReview("csv");
+          assertEqual(csvRows(app.win.__downloads.pop().content).map((r) => r.created_at), ["", "2024-02-29T12:00:00.5+05:30"], "CSV created_at");
+          app.win.exportReview("json");
+          const exported = JSON.parse(app.win.__downloads.pop().content);
+          assertEqual([exported.createdAt, exported.updatedAt], [null, null], "JSON review times");
+          assertR2Tags(exported.tags, "JSON");
+          app.win.openHistory();
+          app.win.exportDataset("reviews");
+          app.win.exportDataset("tags");
+          app.$("history-dialog").close();
+          const [reviewsCsv, tagsCsv] = app.win.__downloads.splice(0).map((d) => csvRows(d.content));
+          assertEqual([reviewsCsv[0].created_at, reviewsCsv[0].updated_at], ["", ""], "reviews.csv");
+          assertEqual(tagsCsv.map((r) => r.created_at), ["", "2024-02-29T12:00:00.5+05:30"], "tags.csv");
+          // A real change is saved: unknown times stay unknown, never "now".
+          app.win.toggleReviewStatus();
+          const record = stored(storage);
+          assertEqual(record.createdAt, null, "review createdAt not filled in");
+          assertR2Tags(record.tags, "saved");
+        } finally {
+          app.close();
+        }
+        app = await openWithClip(storage);
+        try {
+          assertR2Tags(app.state().tags, "reloaded");
+          assertEqual(app.state().review.createdAt, null, "review createdAt after reload");
+        } finally {
+          app.close();
+        }
+      });
+    }
+    asyncTest("importing the reported file stores and exports the tag with no times", async () => {
+      const storage = new FakeStorage();
+      const app = await openWithClip(storage);
+      try {
+        const file = JSON.parse('{"version":1,"tags":[{"timestamp":0,"createdAt":"2026-02-31T00:00:00Z","updatedAt":"0"}]}');
+        app.win.openImportDialog(app.core().validateReview(file));
+        app.$("import-merge").click();
+        const tag = stored(storage).tags[0];
+        assertEqual(tag.createdAt, null, "createdAt");
+        assert(!("updatedAt" in tag), `updatedAt should be left out, got ${JSON.stringify(tag.updatedAt)}`);
+        app.win.exportReview("csv");
+        assertEqual(app.win.__downloads.pop().content.trim().split("\r\n")[1], "00:00,0.000,,,,", "blank created_at");
+      } finally {
+        app.close();
+      }
+    });
+
     /* ---------- Run ---------- */
 
     (async () => {
@@ -465,6 +825,9 @@
         window.testResults = { passed: 0, failed: 0, pending: 0, total: 0, skipped: true };
         return;
       }
+      // Test keys only: anything else saved for this site is never touched.
+      removeLeftoverTestKeys();
+      window.addEventListener("pagehide", removeLeftoverTestKeys);
       try {
         clipFile = await recordClip();
         videoKey = `${SESSION_PREFIX}${clipFile.name}|${clipFile.size}|${clipFile.lastModified}`;
