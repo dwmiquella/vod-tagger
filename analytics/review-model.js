@@ -14,7 +14,7 @@ const ReviewModel = (function () {
   const SCHEMA_VERSION = 2;
   const SESSION_KEY_PREFIX = "vod-tagger:session:";
   const MATCH_RESULTS = ["Win", "Loss", "Remake"];
-  const REVIEW_STATUSES = ["in_progress", "completed"];
+  const REVIEW_STATUSES = VodCore.REVIEW_STATUSES;
   const TEXT_FIELDS = ["title", "game", "character", "role", "gameMode", "map", "sessionId", "patch", "practiceGoal"];
 
   /* ---------- Field cleaners: each returns a valid value or null ---------- */

@@ -30,7 +30,7 @@ Status: draft. The review model reads version 2, but the app does not save versi
 | `id` | string | Unique review id. Version 1 reviews use their video id. |
 | `video` | object or null | Details of the local file (below). |
 | `metadata` | object | Match details entered by the user (below). Every field is optional. |
-| `status` | `"in_progress"`, `"completed"` or null | null for version 1 reviews, where completion was never recorded. |
+| `status` | `"in_progress"`, `"completed"` or null | null when completion was never recorded (every review saved by v1.0). |
 | `reviewedSeconds` | number or null | Seconds of gameplay actually reviewed. null when not tracked. This is not the same as the video's length. |
 | `tags` | array | Tags (below). An empty array is valid: a completed review with no tags is a real observation. |
 | `createdAt` | ISO 8601 timestamp or null | When the review was created. |
@@ -86,5 +86,11 @@ The optional tag fields are omitted entirely (not set to null) when they weren't
 | `version: 1` | `schemaVersion: 2` |
 | no review id | `id` = video id |
 | no metadata | every metadata field `null` |
-| no completion info | `status: null`, `reviewedSeconds: null` |
+| optional `status` (see below) | `status` kept if valid, otherwise null; `reviewedSeconds: null` |
 | `updatedAt` | kept |
+
+### Interim: `status` in version 1 records
+
+Until the app saves version 2 records, it writes an optional `status` field into the version 1 record it already saves. The field is left out entirely when the status is unknown, so reviews from v1.0 keep their exact shape, and v1.0 ignores the field when reading.
+
+A review is kept in storage when it has at least one tag or its status is `"completed"`. A review that was opened but never tagged or completed is not stored. A completed review with no tags stays, so a clean game counts as a review with no mistakes instead of disappearing.

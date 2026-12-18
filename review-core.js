@@ -202,6 +202,7 @@ const VodCore = (function () {
   /* ---------- Sessions and validation ---------- */
 
   const REVIEW_VERSION = 1;
+  const REVIEW_STATUSES = ["in_progress", "completed"];
   const MAX_NOTE_LENGTH = 2000;
   const MAX_CATEGORY_LENGTH = 40;
 
@@ -216,9 +217,13 @@ const VodCore = (function () {
     return `${file.name}|${file.size}|${file.lastModified}`;
   }
 
-  /** The shape used both for localStorage and for exported JSON files. */
-  function buildReview(video, tags) {
-    return {
+  /**
+   * The shape used both for localStorage and for exported JSON files.
+   * `status` is written only when it's known, so reviews whose completion
+   * was never recorded keep exactly the version 1.0 shape.
+   */
+  function buildReview(video, tags, status = null) {
+    const review = {
       version: REVIEW_VERSION,
       video: {
         name: video.name,
@@ -228,6 +233,19 @@ const VodCore = (function () {
       },
       tags,
     };
+    if (REVIEW_STATUSES.includes(status)) {
+      review.status = status;
+    }
+    return review;
+  }
+
+  /**
+   * Whether a review is worth keeping in storage. A completed review with no
+   * tags is a real result (a game with nothing to note), so it's kept; only
+   * a review that was opened and never used is thrown away.
+   */
+  function shouldKeepSession(tags, status) {
+    return tags.length > 0 || status === "completed";
   }
 
   /**
@@ -467,6 +485,7 @@ const VodCore = (function () {
     CAUSES,
     CONSEQUENCES,
     REVIEW_VERSION,
+    REVIEW_STATUSES,
     validateReview,
     videoMatches,
     mergeTags,
@@ -490,6 +509,7 @@ const VodCore = (function () {
     groupMarkers,
     getVideoId,
     buildReview,
+    shouldKeepSession,
     sanitizeTag,
     sanitizeTags,
   };

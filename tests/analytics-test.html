@@ -158,6 +158,19 @@
       assertEqual(reviews[0].tags.length, 1, "newer copy kept");
       assertEqual(problems.length, 1);
     });
+    test("reads the status saved in a version 1 record", () => {
+      const completedClean = { version: 1, video: legacyReview.video, tags: [], status: "completed", updatedAt: "2026-12-15T00:00:00.000Z" };
+      const { reviews } = ReviewModel.loadAllReviews(fakeStorage({
+        "vod-tagger:session:clean|1|1": JSON.stringify(completedClean),
+        "vod-tagger:session:a|1|1": JSON.stringify(legacyReview),
+        "vod-tagger:session:odd|1|1": JSON.stringify({ ...legacyReview, status: "finished" }),
+      }));
+      assertEqual(reviews.map((r) => [r.id, r.status, r.tags.length]), [
+        ["clean|1|1", "completed", 0],
+        ["a|1|1", null, 2],   // never recorded: stays unknown
+        ["odd|1|1", null, 2], // invalid value: unknown, not guessed
+      ]);
+    });
 
     /* ======================================================================
        Frequency counts (analytics/aggregation.js)

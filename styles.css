@@ -163,6 +163,15 @@ kbd {
   color: var(--text);
 }
 
+.btn-status.is-complete {
+  border-color: var(--border);
+  color: var(--success);
+}
+
+.btn-status.is-complete::before {
+  content: "\2713";
+}
+
 .btn-icon {
   width: 32px;
   padding: 0;
@@ -1325,6 +1334,14 @@ kbd {
     width: 100%;
     padding-left: 0;
     border-left: 0;
+  }
+
+  /* Too many buttons for one line next to the brand: give them their own row. */
+  .header-actions {
+    order: 4;
+    width: 100%;
+    flex-wrap: wrap;
+    margin-left: 0;
   }
 
   .workspace {

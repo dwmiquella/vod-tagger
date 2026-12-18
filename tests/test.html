@@ -130,6 +130,38 @@
       assert(a !== b);
     });
 
+    /* ---------- Saving reviews ---------- */
+
+    group("Saving: which reviews are kept");
+    const oneTag = [C.createTag({ timestamp: 10, category: "Vision", evaluation: "Mistake", note: "" })];
+    test("a review with tags is kept whatever its status", () => {
+      assertEqual([C.shouldKeepSession(oneTag, "in_progress"), C.shouldKeepSession(oneTag, "completed"), C.shouldKeepSession(oneTag, null)], [true, true, true]);
+    });
+    test("a completed review with no tags is kept (a clean game)", () => {
+      assert(C.shouldKeepSession([], "completed"));
+    });
+    test("an empty review that isn't completed is not kept", () => {
+      assertEqual([C.shouldKeepSession([], "in_progress"), C.shouldKeepSession([], null)], [false, false]);
+    });
+
+    group("Saving: buildReview status");
+    const savedVideo = { name: "ranked.mp4", size: 10, lastModified: 20, duration: 1800 };
+    test("writes a known status", () => {
+      assertEqual(C.buildReview(savedVideo, [], "completed").status, "completed");
+      assertEqual(C.buildReview(savedVideo, [], "in_progress").status, "in_progress");
+    });
+    test("leaves status out when unknown, keeping the v1.0 shape", () => {
+      assertEqual(Object.keys(C.buildReview(savedVideo, oneTag)), ["version", "video", "tags"]);
+      assert(!("status" in C.buildReview(savedVideo, oneTag, null)));
+    });
+    test("drops an invalid status instead of saving it", () => {
+      assert(!("status" in C.buildReview(savedVideo, [], "done")));
+    });
+    test("a saved completed review still passes import validation", () => {
+      const result = C.validateReview(JSON.parse(JSON.stringify(C.buildReview(savedVideo, oneTag, "completed"))));
+      assertEqual([result.ok, result.tags.length], [true, 1]);
+    });
+
     /* ---------- Filtering and search ---------- */
 
     group("filterTags");

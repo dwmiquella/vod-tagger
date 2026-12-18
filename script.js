@@ -19,6 +19,7 @@
 const {
   CATEGORIES,
   EVALUATIONS,
+  REVIEW_STATUSES,
   getCategoryColor,
   formatTime,
   clampTime,
@@ -32,6 +33,7 @@ const {
   groupMarkers,
   getVideoId,
   buildReview,
+  shouldKeepSession,
   sanitizeTags,
   validateReview,
   videoMatches,
@@ -57,6 +59,7 @@ const dom = {
   dragOverlay: document.getElementById("drag-overlay"),
   fileName: document.getElementById("file-name"),
   saveStatus: document.getElementById("save-status"),
+  completeBtn: document.getElementById("complete-btn"),
   recentReviews: document.getElementById("recent-reviews"),
   recentList: document.getElementById("recent-list"),
   reviewOverview: document.getElementById("review-overview"),
@@ -138,6 +141,7 @@ const state = {
   isVideoReady: false,    // true once metadata has loaded and the video can be played
   isFixingDuration: false,
   tags: [],               // always kept sorted by timestamp
+  status: null,           // "in_progress", "completed", or null for older reviews where it was never recorded
   filters: { search: "", category: "all", evaluation: "all" },
   editor: null,           // { mode, tagId, timestamp, wasPlaying, returnFocus } while the editor is open
   lastDeleted: null,      // the most recently deleted tag, kept briefly for Undo
@@ -190,7 +194,9 @@ function loadVideo(file) {
   state.lastJump = null;
   state.lastDeleted = null;
   // Replace (never merge) the tag list, so tags from different videos can't mix.
-  state.tags = loadSession(state.videoId);
+  const saved = loadSession(state.videoId);
+  state.tags = saved.tags;
+  state.status = saved.status;
   state.saveError = null;
 
   dom.dropZone.hidden = true;
@@ -202,8 +208,11 @@ function loadVideo(file) {
   renderPlaybackState();
   renderTags();
   renderSaveStatus();
+  renderReviewStatus();
   if (state.tags.length > 0) {
     showToast(`Restored ${state.tags.length} saved ${state.tags.length === 1 ? "tag" : "tags"} for this video.`);
+  } else if (state.status === "completed") {
+    showToast("This review is marked complete with no tags.");
   }
 }
 
@@ -222,6 +231,7 @@ function unloadVideo() {
   state.isVideoReady = false;
   state.isFixingDuration = false;
   state.tags = [];
+  state.status = null;
   player.removeAttribute("src");
   player.load();
   releaseObjectUrl();
@@ -233,6 +243,7 @@ function unloadVideo() {
   renderPlaybackState();
   renderTags();
   renderSaveStatus();
+  renderReviewStatus();
   renderRecentReviews();
 }
 
@@ -541,6 +552,24 @@ function clearAllTags() {
 }
 
 /**
+ * Mark the review as finished, or reopen it. Completing a review with no
+ * tags is how a clean game gets recorded instead of disappearing.
+ */
+function toggleReviewStatus() {
+  if (!state.video) {
+    return;
+  }
+  state.status = state.status === "completed" ? "in_progress" : "completed";
+  saveSession();
+  renderReviewStatus();
+  if (state.status === "completed") {
+    showToast(state.tags.length === 0 ? "Marked complete: saved as a review with nothing tagged." : "Review marked complete.");
+  } else {
+    showToast(state.tags.length === 0 ? "Reopened. A review with no tags is only kept once it's completed." : "Review reopened.");
+  }
+}
+
+/**
  * Jump to a tag. With a lead-in setting, start a few seconds earlier to
  * see what led up to the moment. Playing/paused state is left unchanged.
  */
@@ -598,7 +627,7 @@ function checkStorageAvailable() {
   }
 }
 
-/** Save the current video's tags. Only metadata and tags are stored, never the video. */
+/** Save the current video's review. Only metadata, status and tags are stored, never the video. */
 function saveSession() {
   if (!state.videoId || !state.storageAvailable) {
     renderSaveStatus();
@@ -606,10 +635,10 @@ function saveSession() {
   }
   const key = SESSION_KEY_PREFIX + state.videoId;
   try {
-    if (state.tags.length === 0) {
-      localStorage.removeItem(key); // nothing to keep; don't leave empty sessions around
+    if (!shouldKeepSession(state.tags, state.status)) {
+      localStorage.removeItem(key); // opened but never used; don't leave empty sessions around
     } else {
-      const session = { ...buildReview(state.video, state.tags), updatedAt: new Date().toISOString() };
+      const session = { ...buildReview(state.video, state.tags, state.status), updatedAt: new Date().toISOString() };
       localStorage.setItem(key, JSON.stringify(session));
     }
     state.saveError = null;
@@ -621,17 +650,23 @@ function saveSession() {
   renderSaveStatus();
 }
 
-/** Read the saved tags for a video. Bad data is reported, never allowed to crash the app. */
+/**
+ * Read the saved review for a video as { tags, status }. Bad data is
+ * reported, never allowed to crash the app. A video with no saved review
+ * starts in progress; a saved review without a status keeps null, because
+ * whether it was finished was never recorded.
+ */
 function loadSession(videoId) {
+  const fresh = { tags: [], status: "in_progress" };
   if (!state.storageAvailable) {
-    return [];
+    return fresh;
   }
   const key = SESSION_KEY_PREFIX + videoId;
   let raw = null;
   try {
     raw = localStorage.getItem(key);
     if (raw === null) {
-      return [];
+      return fresh;
     }
     const session = JSON.parse(raw);
     if (!session || !Array.isArray(session.tags)) {
@@ -641,7 +676,7 @@ function loadSession(videoId) {
     if (skipped > 0) {
       showBanner(`${skipped} saved ${skipped === 1 ? "tag was" : "tags were"} damaged and couldn't be restored.`, "warning");
     }
-    return tags;
+    return { tags, status: REVIEW_STATUSES.includes(session.status) ? session.status : null };
   } catch (error) {
     // Keep a copy of the unreadable data before it gets overwritten by new saves.
     try {
@@ -650,7 +685,7 @@ function loadSession(videoId) {
       // Nothing more we can do; continue with an empty review.
     }
     showBanner("Saved tags for this video couldn't be read, so this review starts empty. A backup copy was kept in browser storage.", "warning");
-    return [];
+    return fresh;
   }
 }
 
@@ -670,6 +705,7 @@ function listSavedSessions() {
       sessions.push({
         name: String(session.video.name),
         tagCount: session.tags.length,
+        completed: session.status === "completed",
         updatedAt: session.updatedAt || "",
       });
     } catch (error) {
@@ -861,13 +897,28 @@ function renderSaveStatus() {
   }
 }
 
+function renderReviewStatus() {
+  const button = dom.completeBtn;
+  const completed = state.status === "completed";
+  button.hidden = state.video === null;
+  button.setAttribute("aria-pressed", String(completed));
+  button.classList.toggle("is-complete", completed);
+  button.textContent = completed ? "Completed" : "Mark complete";
+  button.title = completed
+    ? "This review is finished. Click to reopen it."
+    : "Mark this review as finished. A finished review is kept even with no tags.";
+}
+
 function renderRecentReviews() {
   const sessions = listSavedSessions().slice(0, 5);
   dom.recentReviews.hidden = sessions.length === 0;
   dom.recentList.replaceChildren(
     ...sessions.map((session) => {
       const item = document.createElement("li");
-      const count = `${session.tagCount} ${session.tagCount === 1 ? "tag" : "tags"}`;
+      let count = `${session.tagCount} ${session.tagCount === 1 ? "tag" : "tags"}`;
+      if (session.completed) {
+        count += " · completed";
+      }
       item.append(createTextElement("span", "recent-name", session.name), createTextElement("span", "", count));
       return item;
     })
@@ -1599,6 +1650,7 @@ function applySettings() {
 }
 
 function setupImportExport() {
+  dom.completeBtn.addEventListener("click", toggleReviewStatus);
   dom.importBtn.addEventListener("click", () => dom.importInput.click());
   dom.importInput.addEventListener("change", () => {
     importReview(dom.importInput.files[0]);
