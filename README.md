@@ -202,6 +202,8 @@ Videos are matched to their saved tags by a lightweight identifier: `name|size|l
 
 ### Automated tests
 
+For a quick check from the repository root, run `node tests/run-unit.cjs` with Node.js. No packages are required. This runs the core, analytics and regression suites from the HTML pages below and exits with a nonzero status for failed or pending tests. Run `tests/app-regression-test.html` separately in a browser to check the app itself.
+
 Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` when serving locally). It runs the unit tests for `review-core.js` and shows a pass/fail list. The page title also shows PASS or FAIL.
 
 `tests/analytics-test.html` works the same way for the analytics files: reading v1.0 and v1.5 reviews, the aggregation functions, review history filters and the multi-review exports.
