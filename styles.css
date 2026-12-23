@@ -1648,3 +1648,93 @@ kbd {
     opacity: 1; /* no hover on touch screens */
   }
 }
+
+/* Dashboard and review list share the same filters and export selection. */
+.history-content { min-height: 0; overflow: auto; scroll-padding: 12px; }
+.history-dialog { width: min(850px, calc(100vw - 24px)); color-scheme: dark; }
+.history-controls > * { max-width: 100%; min-width: 0; }
+.history-dialog :focus-visible {
+  outline: 3px solid #b7bfff;
+  outline-offset: 2px;
+}
+.history-dialog :is(button, input, select, summary) { min-height: 36px; }
+#dashboard-toggle[aria-pressed="true"] {
+  color: #d8dcff;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+#dashboard-filters { align-items: center; font-size: 13px; color: var(--text-muted); }
+#dashboard-filters input { width: auto; color-scheme: dark; margin-left: 4px; }
+#dashboard-filters [aria-invalid="true"] { border-color: var(--danger); }
+#dashboard-reset { margin-left: auto; }
+#dashboard-any { margin: 8px 0; }
+#dashboard { padding: 0 16px; font-size: 14px; overflow-wrap: anywhere; }
+#dashboard h3 { margin: 0; font-size: 15px; }
+#dashboard-summary { margin: 16px 0 4px; font-size: 20px; font-weight: 650; }
+#dashboard-hint, .chart-note { margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
+#dashboard-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 12px;
+}
+#dashboard-charts section {
+  --bar: #99a6ff;
+  background: var(--bg);
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+#dashboard-charts section + section { --bar: #60d5b5; }
+#dashboard-charts h3 { color: var(--bar); }
+.dashboard-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 8px;
+  margin: 3px 0;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-radius: var(--radius);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dashboard-bar::after {
+  content: "";
+  grid-column: 1 / -1;
+  height: 6px;
+  background: linear-gradient(to right, var(--bar) var(--width), var(--border) var(--width));
+  border-radius: 4px;
+}
+.dashboard-bar strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dashboard-bar:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--panel-hover); }
+.dashboard-bar[aria-expanded="true"] { box-shadow: inset 3px 0 var(--bar); }
+#dashboard-data { margin-top: 12px; }
+#dashboard-data summary { cursor: pointer; color: #bdc5ff; padding: 7px 0; }
+#dashboard table { width: 100%; text-align: left; font-size: 13px; border-collapse: collapse; }
+#dashboard :is(th, td) { padding: 8px 4px; border-bottom: 1px solid var(--border); }
+#dashboard :is(th, td):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.dashboard-detail-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+#dashboard-detail { border: 1px solid var(--accent); border-radius: 8px; padding: 12px; margin-top: 8px; }
+#dashboard > h3 { margin-top: 14px; }
+@media (max-height: 620px), (max-width: 620px) {
+  .history-dialog[open] { display: block; overflow-y: auto; }
+  .history-content { overflow: visible; }
+  .history-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .history-search { width: 100%; }
+  #history-sort, #dashboard-reset { grid-column: 1 / -1; width: 100%; }
+  #dashboard-filters input { display: block; margin: 4px 0 0; width: 100%; min-width: 0; }
+  .history-dialog :is(button, input, select, summary) { min-height: 44px; }
+  .history-actions { flex-wrap: wrap; }
+  .history-dialog .menu-list { max-width: calc(100vw - 96px); }
+  .history-dialog .menu-item { white-space: normal; }
+  .history-item { padding-inline: 8px; gap: 8px; flex-wrap: nowrap; }
+  .history-actions .menu { margin-left: auto; }
+}
+@media (forced-colors: active) {
+  .dashboard-bar { border: 1px solid ButtonText; }
+  .dashboard-bar::after { background: Highlight; width: var(--width); forced-color-adjust: none; }
+  .history-dialog :focus-visible { outline-color: Highlight; }
+}

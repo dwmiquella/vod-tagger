@@ -101,6 +101,32 @@ const Aggregation = (function () {
     return category;
   }
 
+    /**
+   * Count the mistakes in one category, using the same category names as the dashboard.
+   *
+   * @param {Array<{evaluation: string, category: string}>} tags
+   * @param {string} category  a category name as groupByCategory returns it
+   * @returns {number}
+   *
+   * Rules:
+   *  - Missing or blank categories count as "Uncategorized".
+   *  - Categories are compared exactly. An empty array returns 0.
+   *  - Throw a TypeError if `tags` is not an array. Don't modify the input.
+   */
+  function countCategoryMistakes(tags, category) {
+    if (!Array.isArray(tags)) {
+      throw new TypeError("tags must be an array");
+    }
+  
+    let count = 0;
+    for (const tag of tags) {
+      if (tag && tag.evaluation === "Mistake" && normalizeCategory(tag.category) === category) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   /**
    * Group tags by their category.
    *
@@ -335,6 +361,7 @@ const Aggregation = (function () {
     NotImplementedError,
     countEvaluations,
     countMistakes,
+    countCategoryMistakes,
     groupByCategory,
     calculateCategoryDistribution,
     aggregateReviews,

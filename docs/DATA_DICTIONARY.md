@@ -1,8 +1,16 @@
 # Data dictionary
 
-This describes how VOD Tagger stores reviews. Schema version 2 is being introduced in v1.5. Version 1 records (saved by v1.0) are still read and are upgraded in memory by `analytics/review-model.js`; nothing in storage is rewritten when they are read.
+This describes how VOD Tagger stores reviews. Version 1.5 introduced schema version 2. Version 1 records (saved by v1.0) are still read and are upgraded in memory by `analytics/review-model.js`; nothing in storage is rewritten when they are read.
 
-Status: current for v1.5.0. The app saves and exports version 2 records, imports both versions, has a form for every metadata field, and lets each tag carry the optional details below.
+Current for v1.5.1. The app saves and exports version 2 records, imports both versions, has a form for every metadata field, and lets each tag carry the optional details below.
+
+## Dashboard selection and derived values
+
+The dashboard starts with completed reviews. **Include all statuses** also includes in-progress reviews and records with null status without changing stored data. A match-date range includes both endpoints and excludes undated reviews. Partial and reversed dates block exports until corrected or cleared.
+
+Frequency counts Mistake tags per category. Prevalence divides the number of selected reviews with at least one such tag by all selected reviews, including clean games. Unknown evaluations do not count as mistakes. Values that would round to a false endpoint display as <0.1% or >99.9%. The exact fraction is shown alongside the percentage.
+
+Exports use the full filtered selection even when a category is open. Derived values are display-only. The schema and CSV columns are unchanged.
 
 ## Conventions
 

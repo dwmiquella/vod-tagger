@@ -94,7 +94,7 @@ const ReviewModel = (function () {
       return { ok: false, error: "missing tag list" };
     }
 
-    const id = cleanText(raw.id, 200) || cleanText(fallbackId, 200);
+    const id = cleanText(raw.id, Infinity) || cleanText(fallbackId, Infinity);
     if (!id) {
       return { ok: false, error: "review has no id" };
     }
@@ -200,7 +200,7 @@ const ReviewModel = (function () {
       if (existing) {
         // Same review stored twice: keep the most recently updated copy.
         problems.push({ key, error: `duplicate review id ${review.id}` });
-        if ((review.updatedAt || "") <= (existing.updatedAt || "")) continue;
+        if (compareUpdated(review, existing) >= 0) continue;
       }
       byId.set(review.id, review);
     }
@@ -229,6 +229,11 @@ const ReviewModel = (function () {
     });
   }
 
+  function compareUpdated(a, b) {
+    const instant = value => value == null ? null : Date.parse(value);
+    return compareDesc(instant(a.updatedAt), instant(b.updatedAt));
+  }
+
   /** Newest first; reviews without the date go last. */
   function compareDesc(a, b) {
     if (a === b) return 0;
@@ -244,7 +249,7 @@ const ReviewModel = (function () {
   function sortReviews(reviews, by = "updated") {
     return [...reviews].sort((a, b) => {
       const byMatch = by === "matchDate" ? compareDesc(a.metadata.matchDate, b.metadata.matchDate) : 0;
-      return byMatch || compareDesc(a.updatedAt, b.updatedAt);
+      return byMatch || compareUpdated(a, b);
     });
   }
 

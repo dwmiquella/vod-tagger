@@ -491,6 +491,31 @@
       assertThrows(() => Aggregation.countMistakes(undefined), TypeError);
     });
 
+    group("Counting: countCategoryMistakes");
+    test("counts only mistakes in the exact requested category", () => {
+      const tags = [
+        tag(1, "Vision", "Mistake"),
+        tag(2, "Vision", "Good Play"),
+        tag(3, "vision", "Mistake"),
+        tag(4, "Macro", "Mistake"),
+      ];
+      assertEqual(Aggregation.countCategoryMistakes(tags, "Vision"), 1);
+      assertEqual(Aggregation.countCategoryMistakes(tags, "vision"), 1);
+    });
+    test("missing, blank and non-string categories count as Uncategorized", () => {
+      const tags = [
+        { evaluation: "Mistake" },
+        { evaluation: "Mistake", category: "" },
+        { evaluation: "Mistake", category: 7 },
+        { evaluation: "Good Play", category: " " },
+      ];
+      assertEqual(Aggregation.countCategoryMistakes(tags, "Uncategorized"), 3);
+    });
+    test("empty list gives 0 and invalid tags throws TypeError", () => {
+      assertEqual(Aggregation.countCategoryMistakes([], "Vision"), 0);
+      assertThrows(() => Aggregation.countCategoryMistakes(null, "Vision"), TypeError);
+    });
+
     /* ======================================================================
        Grouping (analytics/aggregation.js)
        Expected values below were worked out by hand from gameTags:
@@ -704,6 +729,36 @@
       const many = Array.from({ length: 10000 }, (_, i) => ({ tags: i % 2 === 0 ? [{ category: "Vision", evaluation: "Mistake" }] : [] }));
       assertPrevalence(Aggregation.calculateCategoryPrevalence(many, "Mistake"), [["Vision", 5000, 0.5]]);
       assertEqual(Aggregation.aggregateReviews(many).reviewsWithoutMistakes, 5000);
+    });
+
+    group("Dashboard integrity");
+    test("legacy reviews with a shared 200-character prefix stay distinct in both CSVs", () => {
+      const ids = ["a", "b"].map(end => "x".repeat(200) + end);
+      const storage = fakeStorage(Object.fromEntries(ids.map(id =>
+        [ReviewModel.SESSION_KEY_PREFIX + id, JSON.stringify(legacyReview)])));
+      const { reviews } = ReviewModel.loadAllReviews(storage);
+      assertEqual(reviews.map(r => r.id), ids);
+      for (const csv of [DatasetExport.toReviewsCsv(reviews), DatasetExport.toTagsCsv(reviews)]) {
+        for (const id of ids) assert(csv.includes(id), "missing full review id");
+      }
+    });
+    test("duplicate selection and ordering compare instants, retaining offsets", () => {
+      const earlier = "2026-12-18T01:00:00+03:00";
+      const later = "2026-12-18T00:00:00Z";
+      const entries = [earlier, later].map((updatedAt, i) =>
+        [ReviewModel.SESSION_KEY_PREFIX + i, JSON.stringify({ ...legacyReview, id: "same", updatedAt })]);
+      const { reviews } = ReviewModel.loadAllReviews(fakeStorage(Object.fromEntries(entries)));
+      assertEqual(reviews.map(r => r.updatedAt), [later]);
+      assertEqual(ReviewModel.sortReviews([{ updatedAt: earlier }, { updatedAt: later }])[0].updatedAt, later);
+    });
+    test("one spike leads volume, recurring mistakes lead prevalence", () => {
+      const games = [4, 1, 1, 0].map((n, i) => ({
+        tags: Array.from({ length: n }, (_, t) => tag(t, i ? "Vision" : "Positioning", "Mistake"))
+      }));
+      const volume = Aggregation.calculateCategoryDistribution(games.flatMap(r => r.tags), "Mistake");
+      assertEqual(volume.map(row => [row.category, row.count]), [["Positioning", 4], ["Vision", 2]]);
+      assertPrevalence(Aggregation.calculateCategoryPrevalence(games, "Mistake"),
+        [["Vision", 2, 0.5], ["Positioning", 1, 0.25]]);
     });
 
     renderResults();

@@ -2,6 +2,19 @@
 
 Notable changes to VOD Tagger. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.5.1] - 2026-12-22
+
+### Added
+
+- Category drill-downs show each review’s mistake count for the selected category, highest first. Ties preserve the selected history order.
+- History now includes a keyboard-accessible dashboard. Compare mistake counts with the share of reviews affected, inspect contributing reviews and switch to a table.
+- Filter completed reviews by inclusive match dates, game and search text. Export the selected reviews as JSON or linked CSVs. If only unfinished or older reviews match, use **Include all statuses**.
+
+### Fixed
+
+- Keep full IDs when reading legacy reviews and compare edit timestamps by instant. IDs already shortened in a saved v2 record still need recovery.
+- Keep long filenames within the review list on narrow screens. Block export during incomplete or reversed date ranges, including partial dates entered into empty fields. Clearing the invalid date restores the remaining filters. Show nonzero percentages below 0.1% and non-unanimous percentages above 99.9% without rounding to either endpoint.
+
 ## [1.5.0] - 2026-12-18
 
 Adds match details, tag details, a review history and exports across many reviews, so reviews can be analysed together instead of one at a time. Everything still runs in the browser, offline, with no account or server.
@@ -60,5 +73,6 @@ First release.
 - Collapsible review summary.
 - Browser-based unit tests for the review logic.
 
+[1.5.1]: https://github.com/dwmiquella/vod-tagger/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/dwmiquella/vod-tagger/compare/366d1eb...v1.5.0
 [1.0.0]: https://github.com/dwmiquella/vod-tagger/tree/366d1eb
