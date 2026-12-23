@@ -71,6 +71,11 @@ const dom = {
   historyOpen: document.getElementById("history-open"),
   historyDialog: document.getElementById("history-dialog"),
   historyClose: document.getElementById("history-close"),
+  dashboard: document.getElementById("dashboard"),
+  dashboardToggle: document.getElementById("dashboard-toggle"),
+  dashboardFilters: document.getElementById("dashboard-filters"),
+  dashboardFrom: document.getElementById("dashboard-from"),
+  dashboardTo: document.getElementById("dashboard-to"),
   historySearch: document.getElementById("history-search"),
   historyStatus: document.getElementById("history-status"),
   historyGame: document.getElementById("history-game"),
@@ -1230,29 +1235,179 @@ function openHistory() {
   const games = ReviewModel.listGames(reviews);
   dom.historyGame.replaceChildren(
     new Option("Any game", "all"),
-    ...games.map((game) => new Option(game, game)),
+    ...games.map((game) => new Option(game, "game:" + game)),
     new Option("Game not set", "none")
   );
-  dom.historyGame.value = games.includes(chosenGame) || chosenGame === "none" ? chosenGame : "all";
+  dom.historyGame.value = Array.from(dom.historyGame.options).some(option => option.value === chosenGame) ? chosenGame : "all";
 
   renderHistory();
   if (!dom.historyDialog.open) {
     dom.historyDialog.showModal();
   }
-  dom.historySearch.focus();
+  dom.dashboardToggle.focus();
+}
+
+function toggleDashboard(active) {
+  if (active) {
+    state.history.previousStatus = dom.historyStatus.value;
+    dom.historyStatus.value = "completed";
+  } else {
+    dom.historyStatus.value = state.history.previousStatus || "all";
+  }
+  dom.dashboard.hidden = dom.dashboardFilters.hidden = !active;
+  dom.dashboardToggle.setAttribute("aria-pressed", String(active));
+}
+
+function closeDashboardDetail() {
+  const detail = document.getElementById("dashboard-detail");
+  const trigger = dom.dashboard.querySelector('.dashboard-bar[aria-expanded="true"]');
+  detail.hidden = true;
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.focus();
+  }
+}
+
+function formatPrevalence(value) {
+  const percent = Number((value * 100).toFixed(1));
+  if (percent === 0 && value > 0) return "<0.1%";
+  if (percent === 100 && value < 1) return ">99.9%";
+  return percent + "%";
+}
+
+function dashboardDateError(from, to, badFrom, badTo) {
+  if (badFrom || badTo) return "Complete or clear the invalid match date before exporting.";
+  return from && to && from > to ? "Start date must be on or before the end date." : "";
+}
+
+function renderDashboard(reviews, undated, dateError, alternatives = []) {
+  const tags = reviews.flatMap(review => review.tags);
+  const counts = Aggregation.countEvaluations(tags);
+  const volume = Aggregation.calculateCategoryDistribution(tags, "Mistake");
+  const reach = Aggregation.calculateCategoryPrevalence(reviews, "Mistake");
+  const frequency = new Map(reach.map(row => [row.category, row]));
+  const fraction = row => `${row.reviewsWithCategory}/${reviews.length} (${formatPrevalence(row.prevalence)})`;
+  const summary = document.getElementById("dashboard-summary");
+  const charts = document.getElementById("dashboard-charts");
+  const rows = document.getElementById("dashboard-rows");
+  const detail = document.getElementById("dashboard-detail");
+  detail.hidden = true;
+  document.getElementById("dashboard-hint").hidden = !volume.length;
+  const incomplete = dom.dashboardFrom.validity.badInput || dom.dashboardTo.validity.badInput;
+  for (const field of [dom.dashboardFrom, dom.dashboardTo]) {
+    field.setAttribute("aria-invalid", String(incomplete ? field.validity.badInput : Boolean(dateError)));
+  }
+  document.getElementById("dashboard-list-title").hidden = !reviews.length;
+  document.getElementById("dashboard-any").hidden = !alternatives.length;
+  charts.replaceChildren();
+  rows.replaceChildren();
+  document.getElementById("dashboard-data").hidden = !volume.length;
+  if (dateError) {
+    summary.textContent = dateError;
+  } else if (alternatives.length) {
+    const pending = alternatives.filter(review => review.status === "in_progress").length;
+    const unknown = alternatives.length - pending;
+    summary.textContent = "No matching reviews are marked complete. " +
+      pending + " in progress, " + unknown + " with no status recorded.";
+  } else {
+    summary.textContent = reviews.length
+      ? plural(counts.Mistake, "mistake") + " across " + plural(reviews.length, "review")
+      : "No reviews selected";
+    if (counts.Unknown) summary.textContent += " | Unknown evaluations: " + counts.Unknown;
+  }
+  if (undated) summary.textContent += " | Excluded without a match date: " + undated;
+
+  function showMatches(category, trigger) {
+    if (trigger.getAttribute("aria-expanded") === "true") {
+      closeDashboardDetail();
+      return;
+    }
+    for (const bar of charts.querySelectorAll("button")) {
+      bar.setAttribute("aria-expanded", String(bar === trigger));
+    }
+    const matches = reviews.filter(review =>
+      Aggregation.groupByCategory(review.tags.filter(tag => tag.evaluation === "Mistake")).has(category));
+    const ranked = matches
+      .map(review => ({ review, count: Aggregation.countCategoryMistakes(review.tags, category) }))
+      .sort((a, b) => b.count - a.count);
+    const heading = document.getElementById("dashboard-heading");
+    heading.textContent = category + " | " + plural(matches.length, "contributing review");
+    document.getElementById("dashboard-matches").replaceChildren(...ranked.map(({ review, count }) =>
+      createHistoryItem(review, plural(count, `${category} mistake`))));
+    detail.hidden = false;
+    heading.focus();
+    detail.scrollIntoView({ block: "start" });
+  }
+
+  function chart(title, data, label, width) {
+    const section = document.createElement("section");
+    section.append(createTextElement("h3", "", title));
+    section.append(createTextElement("p", "chart-note", data === volume
+      ? "Total tags marked as mistakes" : "Share of selected reviews"));
+    for (const row of data) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "dashboard-bar";
+      button.setAttribute("aria-controls", "dashboard-detail");
+      button.setAttribute("aria-expanded", "false");
+      button.setAttribute("aria-label", title + ", " + row.category + ", " + label(row) + ". Show reviews");
+      button.style.setProperty("--width", width(row) * 100 + "%");
+      button.append(createTextElement("span", "", row.category), createTextElement("strong", "", label(row)));
+      button.addEventListener("click", () => showMatches(row.category, button));
+      section.append(button);
+    }
+    charts.append(section);
+  }
+
+  if (!volume.length) return;
+  chart("Mistakes by category", volume, row => String(row.count), row => row.count / volume[0].count);
+  chart("Reviews affected", reach, fraction, row => row.prevalence);
+  for (const row of volume) {
+    const tr = rows.insertRow();
+    const name = createTextElement("th", "", row.category);
+    name.scope = "row";
+    tr.append(name);
+    tr.insertCell().textContent = row.count;
+    tr.insertCell().textContent = fraction(frequency.get(row.category));
+  }
 }
 
 function renderHistory() {
   const { reviews, problems } = state.history;
-  const filtered = ReviewModel.filterReviews(reviews, {
+  const game = dom.historyGame.value;
+  let filtered = ReviewModel.filterReviews(reviews, {
     query: dom.historySearch.value,
-    status: dom.historyStatus.value,
-    game: dom.historyGame.value,
+    status: "all",
+    game: game.startsWith("game:") ? "all" : game,
   });
-  const shown = ReviewModel.sortReviews(filtered, dom.historySort.value);
+  if (game.startsWith("game:")) filtered = filtered.filter(review => review.metadata.game === game.slice(5));
+  const from = dom.dashboardFrom.value;
+  const to = dom.dashboardTo.value;
+  const status = dom.historyStatus.value;
+  const dateError = dom.dashboard.hidden ? "" : dashboardDateError(
+    from, to, dom.dashboardFrom.validity.badInput, dom.dashboardTo.validity.badInput
+  );
+  let undated = 0;
+  if (dateError) {
+    filtered = [];
+  } else if (!dom.dashboard.hidden && (from || to)) {
+    filtered = filtered.filter(review => {
+      const { matchDate } = review.metadata;
+      if (!matchDate) {
+        if (status === "all" || (review.status ?? "unknown") === status) undated++;
+        return false;
+      }
+      return (!from || matchDate >= from) && (!to || matchDate <= to);
+    });
+  }
+  // Offer other statuses only when the same search, game and dates have matches.
+  const selected = ReviewModel.filterReviews(filtered, { status });
+  const alternatives = status === "completed" && !selected.length ? filtered : [];
+  const shown = ReviewModel.sortReviews(selected, dom.historySort.value);
   state.history.shown = shown;
+  if (!dom.dashboard.hidden) renderDashboard(shown, undated, dateError, alternatives);
 
-  dom.historyList.replaceChildren(...shown.map(createHistoryItem));
+  dom.historyList.replaceChildren(...shown.map(review => createHistoryItem(review)));
   dom.historyList.hidden = shown.length === 0;
   dom.historyCount.textContent =
     shown.length === reviews.length ? `${plural(reviews.length, "saved review")}` : `Showing ${shown.length} of ${plural(reviews.length, "saved review")}`;
@@ -1263,7 +1418,7 @@ function renderHistory() {
       ? "1 saved entry couldn't be read or was a duplicate, so it is left out."
       : `${problems.length} saved entries couldn't be read or were duplicates, so they are left out.`;
 
-  dom.historyEmpty.hidden = shown.length > 0;
+  dom.historyEmpty.hidden = shown.length > 0 || Boolean(dateError) || (!dom.dashboard.hidden && alternatives.length > 0);
   if (!state.storageAvailable) {
     dom.historyEmpty.textContent = "This browser is blocking local storage, so no reviews are saved here.";
   } else if (reviews.length === 0) {
@@ -1276,7 +1431,7 @@ function renderHistory() {
   dom.historyExportBtn.textContent = shown.length === reviews.length ? "Export all" : `Export ${shown.length} shown`;
 }
 
-function createHistoryItem(review) {
+function createHistoryItem(review, mistakeLabel) {
   const item = document.createElement("li");
   item.className = "history-item";
 
@@ -1298,7 +1453,9 @@ function createHistoryItem(review) {
   const status = createTextElement("span", "history-status", statusText);
   status.classList.toggle("is-complete", review.status === "completed");
   const edited = review.updatedAt ? `Edited ${formatDate(review.updatedAt)}` : "Edit date unknown";
-  side.append(createTextElement("span", "", plural(review.tags.length, "tag")), status, createTextElement("span", "", edited));
+  side.append(createTextElement("span", "", plural(review.tags.length, "tag")));
+  if (mistakeLabel) side.append(createTextElement("span", "", mistakeLabel));
+  side.append(status, createTextElement("span", "", edited));
 
   item.append(main, side);
   return item;
@@ -2098,10 +2255,59 @@ function setupImportExport() {
 }
 
 function setupHistory() {
+  document.getElementById("dashboard-back").addEventListener("click", closeDashboardDetail);
+  dom.historyDialog.addEventListener("cancel", event => {
+    if (!dom.historyExportMenu.hidden) {
+      event.preventDefault();
+      toggleHistoryExportMenu(false);
+      dom.historyExportBtn.focus();
+    } else if (!dom.dashboard.hidden && !document.getElementById("dashboard-detail").hidden) {
+      event.preventDefault();
+      closeDashboardDetail();
+    }
+  });
+  dom.historyDialog.addEventListener("focusin", event => {
+    if (!event.target.closest(".menu") && !dom.historyExportMenu.hidden) toggleHistoryExportMenu(false);
+  });
+  dom.dashboardToggle.addEventListener("click", () => {
+    toggleDashboard(dom.dashboard.hidden);
+    dom.historyDialog.querySelector(".history-content").scrollTop = 0;
+    renderHistory();
+  });
+  document.getElementById("dashboard-any").addEventListener("click", () => {
+    dom.historyStatus.value = "all";
+    renderHistory();
+    dom.historyStatus.focus();
+  });
+  for (const date of [dom.dashboardFrom, dom.dashboardTo]) {
+    // A partial date and a cleared date both have value "". Browsers can
+    // switch between them without firing input or change. A reversed range
+    // has nonempty values, so its error must remain until the dates change.
+    function syncPartialDate() {
+      if (date.value === "" && date.validity.badInput !== (date.getAttribute("aria-invalid") === "true")) {
+        renderHistory();
+      }
+    }
+    date.addEventListener("keyup", syncPartialDate);
+    date.addEventListener("blur", syncPartialDate);
+    date.addEventListener("change", renderHistory);
+    date.addEventListener("input", () => {
+      if (date.validity.badInput || date.getAttribute("aria-invalid") === "true") renderHistory();
+    });
+  }
+  document.getElementById("dashboard-reset").addEventListener("click", () => {
+    dom.historySearch.value = dom.dashboardFrom.value = dom.dashboardTo.value = "";
+    dom.historyStatus.value = "completed";
+    dom.historyGame.value = "all";
+    dom.historySort.value = "updated";
+    dom.historyDialog.querySelector(".history-content").scrollTop = 0;
+    renderHistory();
+  });
   dom.historyBtn.addEventListener("click", openHistory);
   dom.historyOpen.addEventListener("click", openHistory);
   dom.historyClose.addEventListener("click", () => dom.historyDialog.close());
   dom.historyDialog.addEventListener("close", () => {
+    if (!dom.dashboard.hidden) toggleDashboard(false);
     toggleHistoryExportMenu(false);
     state.history = { reviews: [], problems: [], shown: [] };
   });

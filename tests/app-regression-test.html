@@ -20,7 +20,7 @@
 </head>
 <body>
   <h1>VOD Tagger app regression tests</h1>
-  <p>Release blockers from the v1.5.0 review, tested in the real app (<code>index.html</code>). Run this page on a disposable local origin or in a fresh browser profile, not where you keep real reviews. Apart from the R1 tests, each test opens the app in its own frame and swaps in an in-memory storage only after the app has started, so startup reads any reviews saved on this origin (without changing them). The R1 tests replace storage before the app starts instead: they give it this browser's real localStorage, limited to keys under a test prefix, and fill the origin's real storage quota with test keys, which are removed afterwards. Until they are removed, other tabs on this origin can't save. Each test loads a short clip recorded on the spot. Takes about a minute. Needs <code>http://</code>: browsers don't let a page look inside a frame opened from <code>file://</code>.</p>
+  <p>Release blockers from the v1.5.0 review, tested in the real app (<code>index.html</code>). Run this page on a disposable local origin or in a fresh browser profile, not where you keep real reviews. Each frame receives test storage before startup. The R1 tests use this browser's real localStorage, limited to keys under a test prefix, and fill the origin's real storage quota with test keys, which are removed afterwards. Until they are removed, other tabs on this origin can't save. Each test loads a short clip recorded on the spot. Takes about a minute. Needs <code>http://</code>: browsers don't let a page look inside a frame opened from <code>file://</code>.</p>
   <p id="summary">Running…</p>
   <div id="results"></div>
 
@@ -186,36 +186,39 @@
       canvas.width = 32;
       canvas.height = 32;
       const ctx = canvas.getContext("2d");
-      let frame = 0;
-      const timer = setInterval(() => {
-        ctx.fillStyle = `hsl(${(frame++ * 40) % 360}, 70%, 50%)`;
-        ctx.fillRect(0, 0, 32, 32);
-      }, 40);
-      const recorder = new MediaRecorder(canvas.captureStream(25), { mimeType: "video/webm" });
+      // A fixed timer can stop before the encoder receives its first frames
+      // on a busy browser. Request frames and wait for actual encoded data.
+      const stream = canvas.captureStream(25);
+      const [track] = stream.getVideoTracks();
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
       const chunks = [];
-      recorder.ondataavailable = (event) => chunks.push(event.data);
-      const stopped = new Promise((resolve) => (recorder.onstop = resolve));
-      recorder.start();
-      await sleep(1200);
-      recorder.stop();
-      await stopped;
-      clearInterval(timer);
+      let bytes = 0;
+      recorder.ondataavailable = event => {
+        chunks.push(event.data);
+        bytes += event.data.size;
+      };
+      const stopped = new Promise(resolve => recorder.onstop = resolve);
+      recorder.start(250);
+      try {
+        for (let frame = 0; frame < 160; frame++) {
+          ctx.fillStyle = `hsl(${(frame * 40) % 360}, 70%, 50%)`;
+          ctx.fillRect(0, 0, 32, 32);
+          track.requestFrame?.();
+          await sleep(40);
+          if (frame >= 29 && bytes > 512) break;
+        }
+      } finally {
+        if (recorder.state !== "inactive") recorder.stop();
+        await stopped;
+        track.stop();
+      }
+      if (bytes < 256) throw new Error("No playable test frames recorded. Keep the test tab visible and retry.");
       return new File(chunks, "app-test.webm", { type: "video/webm", lastModified: 1765700000000 });
     }
 
     /** Open index.html in a new frame using `storage` in place of localStorage. */
     async function openApp(storage) {
-      const frame = document.createElement("iframe");
-      frame.className = "app";
-      frame.src = "../index.html";
-      const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
-      document.body.append(frame);
-      await loaded;
-      const win = frame.contentWindow;
-      // On a cold cache the first load event can belong to the frame's initial blank page.
-      await waitFor(() => typeof win.loadVideo === "function" && win.document.readyState === "complete", "the app to load");
-      Object.defineProperty(win, "localStorage", { value: storage, configurable: true });
-      return wrapApp(frame, win);
+      return openAppAtStartup(installView(storage));
     }
 
     /**
@@ -809,6 +812,225 @@
         assert(!("updatedAt" in tag), `updatedAt should be left out, got ${JSON.stringify(tag.updatedAt)}`);
         app.win.exportReview("csv");
         assertEqual(app.win.__downloads.pop().content.trim().split("\r\n")[1], "00:00,0.000,,,,", "blank created_at");
+      } finally {
+        app.close();
+      }
+    });
+
+    group("Dashboard");
+    for (const eventType of ["keyup", "blur"]) {
+      asyncTest("partial date blocks exports and clearing restores them on " + eventType, async () => {
+        const entries = {};
+        for (let i = 1; i <= 3; i++) {
+          entries[SESSION_PREFIX + i] = JSON.stringify({
+            schemaVersion: 2, id: String(i), status: "completed",
+            metadata: { matchDate: "2026-12-0" + i }, tags: [PLAIN_TAG]
+          });
+        }
+        const app = await openApp(new FakeStorage(entries));
+        try {
+          app.win.openHistory();
+          app.$("dashboard-toggle").click();
+          for (const id of ["dashboard-from", "dashboard-to"]) {
+            const date = app.$(id);
+            const other = app.$(id === "dashboard-from" ? "dashboard-to" : "dashboard-from");
+            other.value = "2026-12-02";
+            other.dispatchEvent(new app.win.Event("change"));
+            assertEqual(app.state().history.shown.length, 2, "opposite bound applied");
+
+            // Setting .value cannot create a partial date. Simulate only
+            // the native validity transition, with no input/change event.
+            let partial = false;
+            Object.defineProperty(date, "validity", {
+              configurable: true, get: () => ({ badInput: partial })
+            });
+            for (partial of [true, false]) {
+              date.dispatchEvent(new app.win.Event(eventType));
+              assertEqual(date.getAttribute("aria-invalid"), String(partial), id);
+              assertEqual(app.text("dashboard-summary").includes("Complete or clear"), partial);
+              assertEqual(app.state().history.shown.length, partial ? 0 : 2);
+              assertEqual(app.$("history-export-btn").disabled, partial);
+              app.win.__downloads.length = 0;
+              for (const kind of ["json", "reviews", "tags"]) app.win.exportDataset(kind);
+              assertEqual(app.win.__downloads.length, partial ? 0 : 3, "export guard");
+              if (!partial) assertEqual(JSON.parse(app.win.__downloads[0].content).reviews.length, 2);
+            }
+            delete date.validity;
+            app.$("dashboard-reset").click();
+          }
+        } finally {
+          app.close();
+        }
+      });
+    }
+
+    for (const legacy of [true, false]) {
+      asyncTest(legacy ? "include legacy reviews" : "include in-progress reviews", async () => {
+        const entries = {};
+        for (let i = 0; i < 3; i++) {
+          const record = legacy ? { version: 1 } : { schemaVersion: 2, status: "in_progress" };
+          entries[SESSION_PREFIX + i] = JSON.stringify({ ...record, tags: [PLAIN_TAG] });
+        }
+        const storage = new FakeStorage(entries);
+        const app = await openApp(storage);
+        try {
+          app.win.openHistory();
+          app.$("dashboard-toggle").click();
+          assert(app.text("dashboard-summary").includes(legacy ? "3 with no status" : "3 in progress"), "hidden statuses");
+          assert(app.$("dashboard-list-title").hidden && app.$("history-empty").hidden, "no empty list heading");
+          assert(!app.$("dashboard-any").hidden, "offer other statuses");
+          app.$("dashboard-any").click();
+          assertEqual(app.$("history-status").value, "all");
+          assert(app.text("dashboard-summary").includes("3 mistakes across 3 reviews"), "restored scope");
+          assert(app.$("dashboard-any").hidden && !app.$("dashboard-list-title").hidden, "normal list");
+          assertEqual(storage.sessionWrites(), []);
+        } finally {
+          app.close();
+        }
+      });
+    }
+
+    asyncTest("category drill-down labels a null category as Uncategorized", async () => {
+      const tag = { ...PLAIN_TAG, category: null };
+      const storage = new FakeStorage({
+        [SESSION_PREFIX + "uncategorized"]: JSON.stringify({
+          schemaVersion: 2, id: "uncategorized", status: "completed", tags: [tag],
+        }),
+      });
+      const app = await openApp(storage);
+      try {
+        app.win.openHistory();
+        app.$("dashboard-toggle").click();
+        app.$("dashboard-charts").querySelector("button").click();
+        assertEqual(Array.from(app.$("dashboard-matches").querySelectorAll(".history-side > span"), span => span.textContent)
+          .slice(0, 2), ["1 tag", "1 Uncategorized mistake"]);
+      } finally {
+        app.close();
+      }
+    });
+
+    asyncTest("dashboard percentages preserve rare events and date errors block selection", async () => {
+      const app = await openApp(new FakeStorage());
+      try {
+        const { formatPrevalence, dashboardDateError } = app.win;
+        assertEqual([0, 1/3000, 1/3, 2999/3000, 1].map(formatPrevalence),
+          ["0%", "<0.1%", "33.3%", ">99.9%", "100%"]);
+        assertEqual(dashboardDateError("", "", false, false), "");
+        for (const badFrom of [true, false]) {
+          assert(dashboardDateError("", "", badFrom, !badFrom).includes("Complete"), "partial date");
+        }
+        assert(dashboardDateError("2026-12-02", "2026-12-01", false, false).includes("Start"), "reversed");
+      } finally {
+        app.close();
+      }
+    });
+
+    asyncTest("review scope, category drill-down, filters and exports stay consistent", async () => {
+      const entries = {};
+      [4, 1, 1, 0, 1].forEach((n, i) => {
+        const id = "review-" + i;
+        const tags = Array.from({ length: n }, (_, t) =>
+          ({ ...PLAIN_TAG, id: "tag-" + t, timestamp: t, category: i ? "Vision" : "Positioning" }));
+        if (i === 0) tags.push({ ...PLAIN_TAG, evaluation: "Good Play" });
+        if (i === 2) {
+          tags.push({ ...PLAIN_TAG, evaluation: null });
+          tags.push({ ...PLAIN_TAG, id: "extra-vision-mistake", category: "Vision" });
+        }
+        entries[SESSION_PREFIX + id] = JSON.stringify({
+          video: { name: "2026-12-01 21-34-10 League of Legends ranked solo queue.mp4", size: 100, lastModified: 1 },
+          schemaVersion: 2, id, tags, status: i === 4 ? "in_progress" : "completed",
+          metadata: { game: ["all", "none", "League", "Clean", "League"][i],
+            matchDate: i === 2 ? null : "2026-12-0" + (i + 1) }
+        });
+      });
+      const storage = new FakeStorage(entries);
+      const app = await openAppAtStartup(win => Object.defineProperty(win, "localStorage", { value: storage }));
+      try {
+        const change = (id, value) => {
+          app.$(id).value = value;
+          app.$(id).dispatchEvent(new app.win.Event("change"));
+        };
+        app.win.openHistory();
+        assertEqual(app.state().history.shown.length, 5);
+        assert(!Array.from(app.$("history-list").querySelectorAll(".history-side > span"))
+          .some(span => /^\d+$/.test(span.textContent)), "history rows do not show map indexes as mistake labels");
+        change("history-status", "in_progress");
+        assertEqual(app.state().history.shown.length, 1);
+        app.$("dashboard-toggle").click();
+        assert(app.text("dashboard-summary").includes("7 mistakes across 4 reviews"), "completed scope");
+        assert(app.text("dashboard-summary").includes("Unknown evaluations: 1"), "unknown counted separately");
+        const charts = app.$("dashboard-charts");
+        assertEqual(Array.from(charts.querySelectorAll("h3"), h => h.textContent),
+          ["Mistakes by category", "Reviews affected"], "titles");
+        assertEqual(Array.from(charts.querySelectorAll("button"), button => [
+          button.firstElementChild.textContent, button.lastElementChild.textContent,
+          button.style.getPropertyValue("--width")
+        ]), [
+          ["Positioning", "4", "100%"], ["Vision", "3", "75%"],
+          ["Vision", "2/4 (50%)", "50%"], ["Positioning", "1/4 (25%)", "25%"]
+        ], "chart labels and scales");
+        assertEqual(Array.from(app.$("dashboard-rows").rows, row => Array.from(row.cells, cell => cell.textContent)),
+          [["Positioning", "4", "1/4 (25%)"], ["Vision", "3", "2/4 (50%)"]], "table values");
+        const shownIdsBeforeDrillDown = app.state().history.shown.map(r => r.id);
+        app.$("dashboard-charts").querySelectorAll("button")[2].click();
+        assertEqual(app.state().history.shown.map(r => r.id), shownIdsBeforeDrillDown,
+          "category ranking leaves selected review order unchanged");
+        assertEqual(app.$("dashboard-matches").children.length, 2);
+        assertEqual(Array.from(app.$("dashboard-matches").children, item =>
+          Array.from(item.querySelectorAll(".history-side > span"), span => span.textContent).slice(0, 2)),
+        [["3 tags", "2 Vision mistakes"], ["1 tag", "1 Vision mistake"]], "category match ranking and labels");
+        assertEqual(app.win.document.activeElement.id, "dashboard-heading");
+        const chosen = app.$("dashboard-charts").querySelectorAll("button")[2];
+        assertEqual(chosen.getAttribute("aria-expanded"), "true");
+        app.$("dashboard-back").click();
+        assert(app.win.document.activeElement === chosen, "return to the activated bar");
+        chosen.click();
+        const cancel = new app.win.Event("cancel", { cancelable: true });
+        app.$("history-dialog").dispatchEvent(cancel);
+        assert(cancel.defaultPrevented && app.$("dashboard-detail").hidden, "dismiss only drill-down");
+        assert(app.win.document.activeElement === chosen, "Escape returns to selected bar");
+        change("dashboard-from", "2026-12-02");
+        change("dashboard-to", "2026-12-02");
+        assert(app.text("dashboard-summary").includes("match date: 1"), "undated exclusion");
+        change("history-game", "game:none");
+        app.win.exportDataset("json");
+        assertEqual(JSON.parse(app.win.__downloads[0].content).reviews.map(r => r.id), ["review-1"]);
+        for (const kind of ["reviews", "tags"]) {
+          app.win.exportDataset(kind);
+          const csv = app.win.__downloads.at(-1).content.trim().split("\n");
+          assertEqual(csv.length, 2, kind + " filtered row count");
+          assert(csv[1].includes("review-1"), kind + " joined id");
+        }
+        change("dashboard-to", "2026-12-01");
+        assertEqual(app.$("dashboard-to").getAttribute("aria-invalid"), "true");
+        assert(app.$("history-export-btn").disabled, "reversed dates");
+        change("dashboard-to", "2026-12-02");
+        change("history-game", "game:all");
+        assert(app.$("history-export-btn").disabled, "empty selection");
+        app.$("dashboard-reset").click();
+        change("history-game", "game:Clean");
+        assert(app.text("dashboard-summary").includes("0 mistakes across 1 review"), "clean game");
+        app.$("dashboard-reset").click();
+        assertEqual(app.state().history.shown.length, 4);
+        app.$("dashboard-data").open = true;
+        charts.querySelector("button").click();
+        for (const width of [320, 390, 768, 1280]) {
+          app.win.frameElement.style.width = width + "px";
+          await waitFor(() => app.win.innerWidth === width, "frame resize");
+          for (const node of [app.$("history-dialog"), app.$("dashboard"), charts, app.$("history-list"), app.$("dashboard-matches")]) {
+            assert(node.scrollWidth <= node.clientWidth + 1, node.id + " overflows at " + width);
+          }
+        }
+        app.$("history-export-btn").click();
+        const menu = app.$("history-export-menu");
+        assert(menu.contains(app.win.document.activeElement), "focus moved to export");
+        menu.dispatchEvent(new app.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        assert(menu.hidden && app.$("history-dialog").open, "Escape closes only the menu");
+        assertEqual(app.win.document.activeElement.id, "history-export-btn");
+        app.$("dashboard-toggle").click();
+        assertEqual(app.$("history-status").value, "in_progress", "restore previous status");
+        assertEqual(app.state().history.shown.length, 1);
+        assertEqual(storage.sessionWrites(), []);
       } finally {
         app.close();
       }

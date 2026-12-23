@@ -24,9 +24,9 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 - Load a local video with a file picker or drag and drop. Nothing is uploaded.
 - Press **T** (or click **Add Tag**) to capture the current time. The video pauses and a small editor opens.
 - Pick a category (Mechanics, Macro, Vision, Positioning, Decision Making, Objectives, Laning, Teamfight, Communication, Other) and an evaluation (Mistake, Good Play, Neutral), and optionally write a note.
-- **Enter** saves, **Esc** cancels, and playback resumes if it was playing. A note is optional, so a tag can be saved in one keystroke.
+- **Enter** saves, **Esc** cancels, and playback resumes if it was playing. To reuse the last selections, press **T** to open the editor and **Enter** to save.
 - The editor remembers the last category and evaluation you used.
-- Optional tag details, collapsed by default so quick tagging stays one keystroke: severity (Minor, Moderate, Major, Critical), a cause and a consequence. Cause and consequence suggest common values but accept your own text.
+- Optional tag details, collapsed by default: severity (Minor, Moderate, Major, Critical), a cause and a consequence. Cause and consequence suggest common values but accept your own text.
 - Optional, collapsible match details: title, game, match date, result, match length, character, role, game mode, map, patch, session and game number, and a practice goal. Anything left blank is stored as unknown, never guessed.
 - Mark a review complete. A completed review is kept even with no tags, so a clean game still counts.
 
@@ -39,6 +39,10 @@ VOD Tagger keeps the note and the moment together. It is built around the way I 
 
 **Saving and sharing**
 - Tags save automatically in your browser (localStorage), per video.
+- **History → Dashboard** starts with completed reviews. Filter by game, status, search or inclusive match dates. A date range excludes undated matches and shows how many were left out. Reset filters returns to all completed reviews. If none match, **Include all statuses** brings in matching unfinished or legacy reviews. Complete or clear partial dates to enable export.
+- Compare total Mistake tags with the fraction of selected reviews containing each category. A clean review still counts in the denominator. Categories can overlap. Activate a bar to inspect contributing reviews. Export always uses the full filtered selection.
+- Select a category to see each contributing review’s mistake count for that category. Reviews with more mistakes appear first. Ties follow the selected history sort order. These are raw counts, so longer games can contribute more mistakes. Opening a category leaves the filtered export order unchanged.
+- In History, press Enter on Dashboard. Tab to a category and press Enter or Space. Escape or Back to chart returns focus to the same bar. Escape closes an open export menu first.
 - Review history: every saved review in one list, with search, filters (status, game) and sorting (last edited, match date).
 - Export many reviews at once from the history: a dataset file (.json) with every field, or two linked tables, `reviews.csv` (one row per review) and `tags.csv` (one row per tag), ready for a spreadsheet or pandas.
 - Export a review as JSON (to re-import later), Markdown (readable, good for sending to a coach) or CSV (for spreadsheets).
@@ -202,7 +206,7 @@ Open `tests/test.html` in a browser (or `http://localhost:8000/tests/test.html` 
 
 `tests/analytics-test.html` works the same way for the analytics files: reading v1.0 and v1.5 reviews, the aggregation functions, review history filters and the multi-review exports.
 
-`tests/regression-test.html` holds regression tests for bugs found in the v1.5.0 review (tag edit times, unknown tag values, import duplicates, invalid timestamps). `tests/app-regression-test.html` runs the app itself in a frame, with an in-memory storage and a short clip it records on the spot, to test opening v1.0 reviews without rewriting them, what happens when saving fails, and invalid timestamps. Run it on a disposable local origin (for example a port you don't use for real reviews) or in a fresh browser profile. Apart from the storage-full tests, it switches the app to in-memory storage only after the app has started, so startup reads any reviews saved on that origin (without changing them). The storage-full tests fill the origin's real browser storage before the app starts, using test keys only, and remove them afterwards; until then, other tabs on the same origin can't save. It needs `http://` (browsers don't allow it from `file://`) and takes about a minute.
+`tests/regression-test.html` holds regression tests for bugs found in the v1.5.0 review (tag edit times, unknown tag values, import duplicates, invalid timestamps). `tests/app-regression-test.html` runs the app itself in a frame, with an in-memory storage and a short clip it records on the spot, to test opening v1.0 reviews without rewriting them, what happens when saving fails, and invalid timestamps. Run it on a disposable local origin (for example a port you don't use for real reviews) or in a fresh browser profile. Each frame receives test storage before the app starts. The dashboard checks cover focus, narrow screens, filter changes and export parity. The storage-full tests fill the origin's real browser storage before the app starts, using test keys only, and remove them afterwards; until then, other tabs on the same origin can't save. It needs `http://` (browsers don't allow it from `file://`) and takes about a minute.
 
 Covered: time formatting (including the cases from the spec, such as `59.9 → 00:59` and `3661 → 1:01:01`), tag creation and sorting, duplicate timestamps, previous/next tag navigation, video identifiers, filtering and search, timeline marker positions and grouping, import validation, merging and duplicate detection, summary counts, and Markdown/CSV output including escaping.
 
@@ -229,7 +233,7 @@ These were checked in Chromium using short synthetic WebM clips recorded in the 
 
 - Custom categories and game presets (for example Valorant or Rocket League), stored with each review.
 - Adjust a tag's timestamp while editing ("set to current time").
-- Compare mistakes across games.
+- Compare mistake rates between games of different lengths.
 - Optional notes on a time range instead of a single moment.
 
 ## AI assistance
@@ -241,3 +245,5 @@ This project was built with AI coding assistants.
 **v1.5.** I set the requirements and approved every push. The assistant wrote most of the code again: the review model and storage format, the upgrade from v1.0 records, import and export, match details, tag details, review history. I wrote the analysis functions in `analytics/aggregation.js` (counting evaluations and mistakes, grouping by category, category distribution, and the cross-review totals and category prevalence), the test pages and the documentation.
 
 Before release, a second AI assistant independently reviewed and tested v1.5.0.
+
+**v1.5.1.** I wrote the per-review mistake counts in the dashboard's category drill-down: the counting function, the code that ranks and displays the reviews, and their tests. An AI assistant wrote the rest of the dashboard, the other fixes and their tests. I reviewed and tested the code written by the assistant. A second AI assistant independently reviewed and tested the release.
